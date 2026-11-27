@@ -80,13 +80,13 @@
               <div class="meter"><span>motion</span><div class="meter-bar"><i id="md-bar-T" style="background:var(--c0)"></i></div></div>
               <div class="meter"><span>attraction</span><div class="meter-bar"><i id="md-bar-eps" style="background:var(--c1)"></i></div></div>
             </div>
-            <p class="small muted" style="margin:0">A 2D toy model with 90 molecules and a little gravity. Not to scale and
+            <p class="small muted" style="margin:0">A 3D toy model with 160 molecules and a little gravity. Not to scale and
               not any real substance.</p>
           </div>
           <div>
             <canvas id="md-box" class="sim-box wide" role="img" aria-label="Box of molecules that attract each other"></canvas>
             <div class="legend">
-              <span><span class="swatch" style="background:var(--c1)"></span>in the liquid or solid (2 or more close neighbours)</span>
+              <span><span class="swatch" style="background:var(--c1)"></span>in the liquid or solid (3 or more close neighbours)</span>
               <span><span class="swatch" style="background:var(--c0)"></span>in the vapour</span>
             </div>
             <div class="callout" id="md-note" aria-live="polite"></div>
@@ -146,7 +146,7 @@
             </div>
           </div>
           <div>
-            <canvas id="disp-canvas" class="plot" style="aspect-ratio:16/7" role="img" aria-label="Two atoms whose electron clouds shift together"></canvas>
+            <canvas id="disp-canvas" class="sim-box wide" style="aspect-ratio:16/7" role="img" aria-label="Two atoms whose electron clouds shift together"></canvas>
             <div class="callout" id="disp-note"></div>
           </div>
         </div>

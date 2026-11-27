@@ -3,6 +3,7 @@
 // Boiling points are normal boiling points (1 atm) in °C, rounded literature values.
 
 import { Plot, cssColor } from '../assets/plot.js';
+import { THREE, View, geo, mat } from '../assets/scene3d.js';
 import { fix } from '../assets/format.js';
 
 const $ = id => document.getElementById(id);
@@ -17,40 +18,40 @@ const K = t => (t + 273.15).toFixed(0);
     Ar: { e: 18, r: 0.80, amp: 0.20, bp: -185.8 },
     Xe: { e: 54, r: 1.00, amp: 0.30, bp: -108.1 },
   };
-  let atom = 'Ar', playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now(), tPause = 0, visible = true;
-  const cv = $('disp-canvas'), ctx = cv.getContext('2d');
+  let atom = 'Ar', playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now(), tPause = 0;
+  // two atoms in 3D: a nucleus and an electron cloud each (nested see-through shells) that slosh to and fro
+  const view = new View($('disp-canvas'), { az: 0.25, el: 0.25, extent: [1.45, 0.7, 0.6] });
+  const atoms = [-0.68, 0.68].map(x => {
+    const g = new THREE.Group(), cloud = new THREE.Group();
+    for (const f of [1, 0.72, 0.45]) {
+      const m = new THREE.Mesh(geo.sphere, mat('--c1', 'basic', { transparent: true, opacity: 0.2, depthWrite: false }));
+      m.scale.setScalar(f); cloud.add(m);
+    }
+    const nuc = new THREE.Mesh(geo.sphere, mat('--text', 'basic'));
+    nuc.scale.setScalar(0.035);
+    g.add(cloud, nuc); g.position.x = x;
+    view.scene.add(g);
+    return { g, cloud, x, minus: view.label('δ−', { cls: 'title' }), plus: view.label('δ+', { cls: 'title' }), name: view.label('', { cls: 'tick', anchor: 't' }) };
+  });
 
   function shift(t) {   // smooth pseudo-random sloshing of atom A's cloud, in units of its radius
     return 0.55 * Math.sin(1.7 * t) + 0.3 * Math.sin(2.9 * t + 1.3) + 0.15 * Math.sin(5.3 * t + 0.4);
   }
   function draw(now) {
-    const w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
     const a = ATOMS[atom], t = (playing ? now - t0 : tPause) / 1000;
-    const R = a.r * Math.min(h * 0.36, w * 0.17);
-    const cx1 = w * 0.3, cx2 = w * 0.7, cy = h * 0.5;
-    const sA = shift(t) * a.amp * R * 2.2;
-    const sB = shift(t - 0.15) * a.amp * R * 2.0;   // B follows A (induced), slightly later
-    const cE = cssColor('--c1'), cN = cssColor('--text'), muted = cssColor('--text-muted');
-    for (const [cx, s] of [[cx1, sA], [cx2, sB]]) {
-      const g = ctx.createRadialGradient(cx + s, cy, R * 0.1, cx + s, cy, R);
-      g.addColorStop(0, cE + 'cc'); g.addColorStop(1, cE + '00');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx + s, cy, R, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = cN; ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
-      if (Math.abs(s) > R * 0.12) {
-        ctx.font = `600 ${Math.max(13, R * 0.28)}px ${getComputedStyle(document.body).fontFamily}`;
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = cN;
-        const dir = Math.sign(s);
-        ctx.fillText('δ−', cx + dir * R * 0.75, cy - R * 0.95);
-        ctx.fillText('δ+', cx - dir * R * 0.75, cy - R * 0.95);
-      }
-    }
-    ctx.fillStyle = muted; ctx.font = `13px ${getComputedStyle(document.body).fontFamily}`; ctx.textAlign = 'center';
-    ctx.fillText(`${atom}  (${a.e} electrons)`, cx1, h - 10); ctx.fillText(`${atom}`, cx2, h - 10);
+    const R = a.r * 0.58;
+    const shifts = [shift(t) * a.amp * R * 2.2, shift(t - 0.15) * a.amp * R * 2.0];   // B follows A (induced), slightly later
+    atoms.forEach((A, i) => {
+      const s = shifts[i];
+      A.cloud.scale.setScalar(R); A.cloud.position.x = s;
+      const show = Math.abs(s) > R * 0.12, dir = Math.sign(s);
+      A.minus.show = A.plus.show = show;
+      A.minus.at(A.x + dir * R * 0.75, R * 1.05, 0); A.plus.at(A.x - dir * R * 0.75, R * 1.05, 0);
+      A.name.set(i ? atom : `${atom}  (${a.e} electrons)`).at(A.x, -R * 1.1, 0);
+    });
+    view.invalidate();
   }
-  function loop(now) { draw(now); if (playing && visible) requestAnimationFrame(loop); }
+  const loop = () => { draw(performance.now()); return playing; };
   function readout() {
     $('disp-readout').innerHTML = Object.entries(ATOMS).map(([k, v]) =>
       `<tr${k === atom ? ' class="latest"' : ''}><td>${k}</td><td>${v.e} e⁻</td><td class="num">bp ${fix(v.bp, 1)} °C (${K(v.bp)} K)</td></tr>`).join('');
@@ -63,17 +64,15 @@ const K = t => (t + 273.15).toFixed(0);
   for (const b of $('disp-atom').querySelectorAll('button')) b.addEventListener('click', () => {
     atom = b.dataset.v;
     $('disp-atom').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
-    readout(); if (!playing) draw(performance.now());
+    readout(); draw(performance.now());
   });
   $('disp-play').addEventListener('click', () => {
     if (playing) { tPause = performance.now() - t0; playing = false; }
-    else { t0 = performance.now() - tPause; playing = true; requestAnimationFrame(loop); }
+    else { t0 = performance.now() - tPause; playing = true; view.animate(loop); }
     $('disp-play').textContent = playing ? '⏸ Pause' : '▶ Play';
   });
   $('disp-play').textContent = playing ? '⏸ Pause' : '▶ Play';
-  new IntersectionObserver(es => { const was = visible; visible = es[0].isIntersecting; if (visible && !was && playing) requestAnimationFrame(loop); }).observe(cv);
-  new ResizeObserver(() => draw(performance.now())).observe(cv);
-  readout(); requestAnimationFrame(loop);
+  readout(); draw(performance.now()); if (playing) view.animate(loop);
 }
 
 /* ------------------------------------------------------------------ */

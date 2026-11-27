@@ -1,11 +1,12 @@
 // Module 2: gas in a cylinder with a piston. Boyle (change V at fixed n, T), Charles (change T at fixed n, P),
 // Avogadro (change n at fixed P, T). Dots move with speeds ∝ √T; the numbers come from PV = nRT.
 
-import { Plot, cssColor } from '../assets/plot.js';
+import { Plot } from '../assets/plot.js';
+import { THREE, View, Swarm, geo, col, mat, onTheme } from '../assets/scene3d.js';
 import { R } from './data.js';
 
 const $ = id => document.getElementById(id);
-const canvas = $('gl-sim'), ctx = canvas.getContext('2d');
+const canvas = $('gl-sim');
 const plot = new Plot($('gl-plot'));
 const Vin = $('gl-V'), Tin = $('gl-T'), nin = $('gl-n');
 const VMAX = 60, P0 = 100, DOTS_PER_MOL = 40;
@@ -14,80 +15,79 @@ let mode = 'boyle';
 let st = { n: 1, T: 300, V: 24.94 };
 const P = () => (st.n * R * st.T) / st.V;   // kPa
 
-/* ---------- particles ---------- */
-let px = [], py = [], vx = [], vy = [], Tdots = st.T;
+/* ---------- particles in a 3D cylinder (radius RC, gas column from BOT up to the piston) ---------- */
+const RC = 0.75, BOT = -1.15, HMAX = 2.1, RD = 0.04;
+const top = () => BOT + (st.V / VMAX) * HMAX;
+let px = [], py = [], pz = [], vx = [], vy = [], vz = [], Tdots = st.T;
 function gauss() { let u = 0; while (!u) u = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random()); }
-const SIG = 60;   // px/s per component at 300 K
+const SIG = 0.32;   // world units/s per component at 300 K
 function addDot() {
-  const g = geom();
-  px.push(g.x0 + 4 + Math.random() * (g.x1 - g.x0 - 8));
-  py.push(g.top + 4 + Math.random() * (g.bot - g.top - 8));
+  const a = Math.random() * 2 * Math.PI, r = Math.sqrt(Math.random()) * (RC - RD);
+  px.push(r * Math.cos(a)); pz.push(r * Math.sin(a));
+  py.push(BOT + RD + Math.random() * (top() - BOT - 2 * RD));
   const s = SIG * Math.sqrt(st.T / 300);
-  vx.push(s * gauss()); vy.push(s * gauss());
+  vx.push(s * gauss()); vy.push(s * gauss()); vz.push(s * gauss());
 }
 function syncCount() {
   const N = Math.round(st.n * DOTS_PER_MOL);
   while (px.length < N) addDot();
-  px.length = py.length = vx.length = vy.length = Math.min(px.length, N);
+  px.length = py.length = pz.length = vx.length = vy.length = vz.length = Math.min(px.length, N);
 }
 function syncTemp() {
   const f = Math.sqrt(st.T / Tdots);
-  for (let i = 0; i < vx.length; i++) { vx[i] *= f; vy[i] *= f; }
+  for (let i = 0; i < vx.length; i++) { vx[i] *= f; vy[i] *= f; vz[i] *= f; }
   Tdots = st.T;
-}
-function geom() {
-  const w = canvas.clientWidth || 300, h = canvas.clientHeight || 400;
-  const x0 = 14, x1 = w - 14, bot = h - 12, usable = h - 64;
-  return { w, h, x0, x1, bot, top: bot - (st.V / VMAX) * usable };
 }
 
 function step(dt) {
-  const g = geom(), r = 3.5;
+  const t = top();
   for (let i = 0; i < px.length; i++) {
-    px[i] += vx[i] * dt; py[i] += vy[i] * dt;
-    if (px[i] < g.x0 + r) { px[i] = g.x0 + r; vx[i] = Math.abs(vx[i]); }
-    if (px[i] > g.x1 - r) { px[i] = g.x1 - r; vx[i] = -Math.abs(vx[i]); }
-    if (py[i] > g.bot - r) { py[i] = g.bot - r; vy[i] = -Math.abs(vy[i]); }
-    if (py[i] < g.top + r) { py[i] = g.top + r; vy[i] = Math.abs(vy[i]); }
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt;
+    // round wall: reflect the velocity off the wall's normal
+    const r = Math.hypot(px[i], pz[i]), lim = RC - RD;
+    if (r > lim) {
+      const nx = px[i] / r, nz = pz[i] / r, vn = vx[i] * nx + vz[i] * nz;
+      if (vn > 0) { vx[i] -= 2 * vn * nx; vz[i] -= 2 * vn * nz; }
+      px[i] = nx * lim; pz[i] = nz * lim;
+    }
+    if (py[i] < BOT + RD) { py[i] = BOT + RD; vy[i] = Math.abs(vy[i]); }
+    if (py[i] > t - RD) { py[i] = t - RD; vy[i] = -Math.abs(vy[i]); }
   }
 }
 
+const view = new View(canvas, { az: 0.3, el: 0.32, extent: [0.85, 1.35, 0.8] });
+// glass wall, base, piston and rod
+const wall = new THREE.Mesh(new THREE.CylinderGeometry(RC, RC, HMAX + 0.35, 48, 1, true),
+  mat('--accent', 'basic', { transparent: true, opacity: 0.13, side: THREE.DoubleSide, depthWrite: false }));
+wall.position.y = BOT + (HMAX + 0.35) / 2;
+const rim = (y) => { const g = new THREE.Mesh(new THREE.TorusGeometry(RC, 0.008, 6, 64), mat('--plot-axis', 'basic')); g.rotation.x = Math.PI / 2; g.position.y = y; return g; };
+const base = new THREE.Mesh(new THREE.CylinderGeometry(RC + 0.03, RC + 0.03, 0.05, 48), mat('--plot-axis', 'lambert'));
+base.position.y = BOT - 0.025;
+const piston = new THREE.Mesh(new THREE.CylinderGeometry(RC - 0.005, RC - 0.005, 0.1, 48), mat('--text-muted', 'standard', { roughness: 0.5, metalness: 0.3 }));
+const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1, 16), mat('--text-muted', 'standard', { roughness: 0.5, metalness: 0.3 }));
+view.scene.add(wall, rim(BOT), rim(BOT + HMAX + 0.35), base, piston, rod);
+const dots = new Swarm(view, 3 * DOTS_PER_MOL, { geometry: geo.sphereLo });
+let cDot = col('--c1');
+onTheme(() => { cDot = col('--c1'); draw(); });
+const caption = document.createElement('div');
+caption.className = 'v3d-caption';
+view.wrap.append(caption);
+
 function draw() {
-  const g = geom();
-  const dpr = window.devicePixelRatio || 1;
-  if (canvas.width !== Math.round(g.w * dpr)) { canvas.width = Math.round(g.w * dpr); canvas.height = Math.round(g.h * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, g.w, g.h);
-  const text = cssColor('--text'), muted = cssColor('--text-muted');
-  // cylinder walls
-  ctx.strokeStyle = text; ctx.lineWidth = 2.5;
-  ctx.beginPath(); ctx.moveTo(g.x0 - 2, 34); ctx.lineTo(g.x0 - 2, g.bot + 2); ctx.lineTo(g.x1 + 2, g.bot + 2); ctx.lineTo(g.x1 + 2, 34); ctx.stroke();
-  // piston and rod
-  ctx.fillStyle = muted;
-  ctx.fillRect(g.x0, g.top - 10, g.x1 - g.x0, 10);
-  ctx.fillRect(g.w / 2 - 3, 0, 6, g.top - 10);
-  // dots
-  ctx.fillStyle = cssColor('--c1');
-  for (let i = 0; i < px.length; i++) { ctx.beginPath(); ctx.arc(px[i], py[i], 3.5, 0, Math.PI * 2); ctx.fill(); }
-  // labels
-  ctx.fillStyle = text; ctx.font = '600 13px ' + getComputedStyle(document.body).fontFamily;
-  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  ctx.fillText(`P = ${P().toFixed(0)} kPa`, 8, 6);
-  ctx.textAlign = 'right';
-  ctx.fillText(`${(st.T - 273.15).toFixed(0)} °C`, g.w - 8, 6);
+  const t = top(), rodTop = BOT + HMAX + 0.6;
+  piston.position.y = t + 0.05;
+  rod.position.y = (t + 0.1 + rodTop) / 2; rod.scale.y = Math.max(0.01, rodTop - t - 0.1);
+  dots.begin();
+  for (let i = 0; i < px.length; i++) dots.put(px[i], py[i], pz[i], RD, cDot);
+  dots.end();
+  caption.innerHTML = `<strong>P = ${P().toFixed(0)} kPa</strong> · ${(st.T - 273.15).toFixed(0)} °C`;
+  view.invalidate();
 }
 
-let playing = true, raf = 0, last = 0, visible = true;
-function loop(t) {
-  if (!playing || !visible) { raf = 0; return; }
-  const dt = Math.min(0.05, (t - (last || t)) / 1000); last = t;
-  step(dt); draw();
-  raf = requestAnimationFrame(loop);
-}
-function kick() { if (playing && visible && !raf) { last = 0; raf = requestAnimationFrame(loop); } }
+let playing = true;
+const tick = dt => { if (!playing) return false; step(Math.min(0.05, dt)); draw(); return true; };
+const kick = () => { if (playing) view.animate(tick); };
 $('gl-play').addEventListener('click', () => { playing = !playing; $('gl-play').textContent = playing ? '⏸ Pause' : '▶ Play'; kick(); if (!playing) draw(); });
-new IntersectionObserver(es => { visible = es[0].isIntersecting; kick(); }).observe(canvas);
-new ResizeObserver(() => draw()).observe(canvas);
 
 /* ---------- controls and plot ---------- */
 function setMode(m) {
@@ -127,7 +127,7 @@ function render() {
   }
   plot.draw(spec);
   $('gl-note').innerHTML = note;
-  if (!playing || !visible) draw();
+  draw();
 }
 $('gl-mode').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setMode(b.dataset.m); });
 Vin.addEventListener('input', () => { st.V = +Vin.value; render(); });

@@ -1,16 +1,16 @@
 // Module 4: osmosis across a semipermeable membrane, osmotic pressure Π = iMRT, reverse osmosis,
 // and a red blood cell in the same solution.
 
-import { cssColor } from '../assets/plot.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme, arrow, disposeTree } from '../assets/scene3d.js';
 import { sig } from '../assets/format.js';
 
 const $ = id => document.getElementById(id);
 const R = 8.314, INSIDE = 0.30;   // red blood cell interior: about 0.30 mol of particles per litre
 const cIn = $('os-c'), TIn = $('os-T'), PaIn = $('os-Pa');
 let i = 1;
-const cv = $('os-box'), ctx = cv.getContext('2d');
+const cv = $('os-box');
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-let visible = true, crossR = 0, crossL = 0, movers = [];
+let crossR = 0, crossL = 0, movers = [];
 
 const state = () => {
   const c = +cIn.value, T = +TIn.value + 273.15, Pa = +PaIn.value;          // M, K, bar
@@ -20,65 +20,67 @@ const state = () => {
 
 // background molecules (fixed jiggling positions)
 const rnd = (() => { let s = 11; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
-const WATER = [...Array(70)].map(() => [rnd(), rnd(), rnd() * 6.28]);
-const SOLUTE = [...Array(30)].map(() => [rnd(), rnd(), rnd() * 6.28]);
+const WATER = [...Array(110)].map(() => [rnd(), rnd(), rnd() * 6.28, rnd()]);
+const SOLUTE = [...Array(30)].map(() => [rnd(), rnd(), rnd() * 6.28, rnd()]);
+
+// ---------- the container in 3D: pure water | membrane | solution, with a piston on the solution side ----------
+const BW = 2, BH = 1.3, BD = 1;
+const view = new View(cv, { az: -0.4, el: 0.32, extent: [1.1, 0.95, 0.6], target: [0, 0.1, 0] });
+glassBox(view, [BW, BH, BD]);
+const fillM = new THREE.Mesh(new THREE.BoxGeometry(BW * 0.995, BH * 0.995, BD * 0.995), mat('--accent', 'basic', { transparent: true, opacity: 0.08, depthWrite: false }));
+const membrane = new THREE.Mesh(new THREE.PlaneGeometry(BD, BH, 10, 8).rotateY(Math.PI / 2), mat('--text-muted', 'basic', { wireframe: true, transparent: true, opacity: 0.35 }));
+const piston = new THREE.Mesh(new THREE.BoxGeometry(BW / 2 - 0.04, 0.05, BD - 0.04), mat('--text-muted', 'standard', { roughness: 0.5, metalness: 0.3 }));
+piston.position.set(BW / 4, BH / 2 + 0.03, 0);
+view.scene.add(fillM, membrane, piston);
+const deco = new THREE.Group();
+view.scene.add(deco);
+const waters = new Swarm(view, 160, { geometry: geo.sphereLo }), solutes = new Swarm(view, 30, { geometry: geo.sphereLo });
+const lWater = view.label('pure water', { at: [-BW / 4, BH / 2, 0], cls: 'tick', anchor: 'b', dy: -8 });
+const lSol = view.label('solution', { at: [BW / 4, BH / 2, 0], cls: 'tick', anchor: 'b', dy: -8 });
+let cW = col('--c1'), cS = col('--c0');
+onTheme(() => { cW = col('--c1'); cS = col('--c0'); draw(performance.now()); });
+let lastDecoKey = '';
 
 function draw(now) {
-  const w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
   const s = state(), t = reduced ? 0 : now / 1000;
-  const top = h * 0.2, bot = h * 0.95, mid = w * 0.5, L = w * 0.04, Rt = w * 0.96;
-  const cW = cssColor('--c1'), cS = cssColor('--c0'), txt = cssColor('--text'), muted = cssColor('--text-muted');
-  ctx.fillStyle = cssColor('--accent-soft'); ctx.fillRect(L, top, Rt - L, bot - top);
-  // walls and membrane
-  ctx.strokeStyle = txt; ctx.lineWidth = 2;
-  ctx.strokeRect(L, top, Rt - L, bot - top);
-  ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.moveTo(mid, top); ctx.lineTo(mid, bot); ctx.stroke(); ctx.setLineDash([]);
-  // piston on the solution side
-  const pistH = Math.max(4, Math.min(16, 4 + s.Pa / 4));
-  ctx.fillStyle = muted; ctx.fillRect(mid + 3, top - pistH, Rt - mid - 6, pistH);
-  if (s.Pa > 0.05) {
-    ctx.strokeStyle = txt; ctx.fillStyle = txt; ctx.lineWidth = 2;
-    const ax = (mid + Rt) / 2; ctx.beginPath(); ctx.moveTo(ax, top - pistH - 26); ctx.lineTo(ax, top - pistH - 4); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(ax - 6, top - pistH - 10); ctx.lineTo(ax, top - pistH - 2); ctx.lineTo(ax + 6, top - pistH - 10); ctx.fill();
-  }
-  const font = getComputedStyle(document.body).fontFamily;
-  ctx.font = `12px ${font}`; ctx.fillStyle = muted; ctx.textAlign = 'center';
-  ctx.fillText('pure water', (L + mid) / 2, top - 6);
-  ctx.fillText(s.Pa > 0.05 ? `solution, ${s.Pa.toFixed(1)} bar applied` : 'solution', (mid + Rt) / 2 + (s.Pa > 0.05 ? 0 : 0), top - pistH - 30 > 10 ? top - pistH - 30 : 12);
-  const r = Math.max(2.5, w * 0.007);
-  for (const [x, y, p] of WATER) {
-    const px = L + 8 + x * (Rt - L - 16) + 3 * Math.sin(2 * t + p), py = top + 8 + y * (bot - top - 16) + 3 * Math.cos(1.7 * t + p);
-    if (Math.abs(px - mid) < 4) continue;
-    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fillStyle = cW; ctx.fill();
+  const r = 0.025;
+  waters.begin(); solutes.begin();
+  for (const [x, y, p, z] of WATER) {
+    const px = (x - 0.5) * (BW - 0.1) + 0.02 * Math.sin(2 * t + p), py = (y - 0.5) * (BH - 0.1) + 0.02 * Math.cos(1.7 * t + p);
+    if (Math.abs(px) < 0.03) continue;
+    waters.put(px, py, (z - 0.5) * (BD - 0.1), r, cW);
   }
   const nS = Math.min(30, Math.round(s.c * i * 28));
   for (let k = 0; k < nS; k++) {
-    const [x, y, p] = SOLUTE[k];
-    const px = mid + 10 + x * (Rt - mid - 20) + 2 * Math.sin(1.1 * t + p), py = top + 10 + y * (bot - top - 20) + 2 * Math.cos(t + p);
-    ctx.beginPath(); ctx.arc(px, py, r * 1.9, 0, Math.PI * 2); ctx.fillStyle = cS; ctx.fill();
+    const [x, y, p, z] = SOLUTE[k];
+    solutes.put(0.08 + x * (BW / 2 - 0.16) + 0.015 * Math.sin(1.1 * t + p), (y - 0.5) * (BH - 0.14) + 0.015 * Math.cos(t + p), (z - 0.5) * (BD - 0.14), r * 1.9, cS);
   }
-  for (const m of movers) {
-    ctx.beginPath(); ctx.arc(mid + m.x * w * 0.12, top + m.y * (bot - top), r * 1.2, 0, Math.PI * 2);
-    ctx.fillStyle = cW; ctx.fill(); ctx.strokeStyle = txt; ctx.lineWidth = 1; ctx.stroke();
+  // water molecules crossing the membrane are drawn a little bigger
+  for (const m of movers) waters.put(m.x * BW * 0.12, (m.y - 0.5) * (BH - 0.1), (m.z - 0.5) * (BD - 0.1), r * 1.4, cW);
+  waters.end(); solutes.end();
+  // the piston (pressed when a pressure is applied) and the net-flow arrow
+  const pushed = s.Pa > 0.05, flow = Math.abs(s.drive) > 0.05 * Math.max(1, s.piBar) ? Math.sign(s.drive) : 0;
+  const key = `${pushed}|${flow}|${Math.round(Math.abs(s.drive))}`;
+  if (key !== lastDecoKey) {
+    lastDecoKey = key;
+    disposeTree(deco); deco.clear();
+    if (pushed) deco.add(arrow([BW / 4, BH / 2 + 0.45, 0], [BW / 4, BH / 2 + 0.07, 0], 0.018, mat('--text', 'lambert')));
+    if (flow) {
+      const len = Math.min(0.7, 0.25 + Math.abs(s.drive) * 0.03), y = -BH / 2 - 0.15;
+      deco.add(arrow([-flow * len / 2, y, BD / 2], [flow * len / 2, y, BD / 2], 0.025, mat('--accent', 'lambert')));
+    }
   }
-  // net-flow arrow
-  if (Math.abs(s.drive) > 0.05 * Math.max(1, s.piBar)) {
-    const dir = Math.sign(s.drive), y = bot - 14, len = Math.min(w * 0.18, 20 + Math.abs(s.drive) * 3);
-    ctx.strokeStyle = cssColor('--accent'); ctx.fillStyle = cssColor('--accent'); ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(mid - dir * len / 2, y); ctx.lineTo(mid + dir * len / 2, y); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(mid + dir * len / 2 + dir * 6, y); ctx.lineTo(mid + dir * len / 2 - dir * 4, y - 6); ctx.lineTo(mid + dir * len / 2 - dir * 4, y + 6); ctx.fill();
-  }
+  lSol.set(pushed ? `solution, ${s.Pa.toFixed(1)} bar applied` : 'solution');
+  lSol.pos.y = BH / 2 + (pushed ? 0.45 : 0);
+  view.invalidate();
 }
 
 function tick() {
   const s = state();
   const bias = Math.max(-0.9, Math.min(0.9, s.drive / 15));
   const base = 0.05;
-  if (Math.random() < base * (1 + bias)) { movers.push({ x: -1, y: 0.1 + 0.8 * Math.random(), dir: 1 }); crossR++; }
-  if (Math.random() < base * (1 - bias)) { movers.push({ x: 1, y: 0.1 + 0.8 * Math.random(), dir: -1 }); crossL++; }
+  if (Math.random() < base * (1 + bias)) { movers.push({ x: -1, y: 0.1 + 0.8 * Math.random(), z: 0.1 + 0.8 * Math.random(), dir: 1 }); crossR++; }
+  if (Math.random() < base * (1 - bias)) { movers.push({ x: 1, y: 0.1 + 0.8 * Math.random(), z: 0.1 + 0.8 * Math.random(), dir: -1 }); crossL++; }
   for (const m of movers) m.x += m.dir * 0.04;
   movers = movers.filter(m => Math.abs(m.x) <= 1.05);
 }
@@ -103,36 +105,51 @@ function readout() {
   drawCell();
 }
 
-/* ---------- red blood cell ---------- */
-const cell = $('os-cell'), cctx = cell.getContext('2d');
+/* ---------- red blood cell, in 3D ---------- */
+// Normal shape: the biconcave disc of Evans & Fung (1972), half-thickness z(x) = ½·√(1 − x²)·(0.207 + 2.003x² − 1.123x⁴),
+// x = r/R. It swells towards a sphere in hypotonic solution, shrivels with bumps (crenation) in hypertonic solution.
+const cellView = new View($('os-cell'), { az: 0.3, el: 0.55, radius: 1.35, hint: false });
+const cellG = new THREE.Group();
+cellView.scene.add(cellG);
+onTheme(() => drawCell());
+function cellGeometry(ratio) {
+  const u = ratio >= 1 ? Math.min(1, (ratio - 1) / 0.7) : 0;              // 0 = disc, 1 = sphere
+  const size = ratio >= 1 ? Math.pow(Math.min(ratio, 1.7), 1 / 3) : Math.sqrt(ratio);
+  const prof = [];
+  const N = 40;
+  for (let k = 0; k <= N; k++) {                                          // from the top centre round to the bottom centre
+    const a = k / N * Math.PI, x = Math.sin(a), sgn = Math.cos(a) >= 0 ? 1 : -1;
+    const disc = 0.5 * Math.sqrt(Math.max(0, 1 - x * x)) * (0.207 + 2.003 * x * x - 1.123 * x ** 4);
+    const sphere = Math.abs(Math.cos(a)) * 0.92;
+    prof.push(new THREE.Vector2(Math.max(1e-4, x), sgn * ((1 - u) * disc + u * sphere)));
+  }
+  const g = new THREE.LatheGeometry(prof.reverse(), 72);
+  const pos = g.attributes.position, v = new THREE.Vector3();
+  const spikes = ratio < 0.85;
+  for (let k = 0; k < pos.count; k++) {
+    v.fromBufferAttribute(pos, k);
+    const th = Math.atan2(v.z, v.x), bump = spikes ? 1 + 0.12 * Math.max(0, Math.sin(12 * th)) * Math.max(0, Math.sin(6 * Math.atan2(v.y, Math.hypot(v.x, v.z)) + 1)) + 0.06 * Math.max(0, Math.sin(12 * th)) : 1;
+    pos.setXYZ(k, v.x * size * bump, v.y * size, v.z * size * bump);
+  }
+  g.computeVertexNormals();
+  return g;
+}
 function drawCell() {
-  const w = cell.clientWidth, h = cell.clientHeight; if (!w) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (cell.width !== Math.round(w * dpr)) { cell.width = Math.round(w * dpr); cell.height = Math.round(h * dpr); }
-  cctx.setTransform(dpr, 0, 0, dpr, 0, 0); cctx.clearRect(0, 0, w, h);
   const out = i * +cIn.value;                         // mol of particles per litre outside (ideal i)
   const ratio = INSIDE / Math.max(0.01, out);         // volume relative to normal (simple model)
   const burst = ratio > 1.7;
-  const red = cssColor('--bad'), cx = w / 2, cy = h / 2, R0 = Math.min(w, h) * 0.3;
-  const sc = Math.pow(Math.min(ratio, 1.7), 1 / 3);
-  cctx.lineWidth = 3; cctx.strokeStyle = red; cctx.fillStyle = red + '33';
-  cctx.beginPath();
+  disposeTree(cellG); cellG.clear();
+  const m = mat('--bad', 'standard', { roughness: 0.55, side: THREE.DoubleSide });
   if (burst) {
-    for (let k = 0; k < 9; k++) { const a0 = k / 9 * 2 * Math.PI; cctx.moveTo(cx + R0 * 1.25 * Math.cos(a0), cy + R0 * 1.25 * Math.sin(a0)); cctx.arc(cx, cy, R0 * 1.25, a0, a0 + 0.45); }
-    cctx.stroke();
-  } else {
-    const rx = R0 * (ratio >= 1 ? sc : Math.pow(ratio, 0.5)) * 1.3, ry = R0 * (ratio >= 1 ? sc * (0.75 + 0.25 * Math.min(1, (ratio - 1) / 0.7)) : Math.pow(ratio, 0.5)) * 0.9;
-    const spikes = ratio < 0.85;
-    for (let k = 0; k <= 72; k++) {
-      const a = k / 72 * 2 * Math.PI, bump = spikes ? 1 + 0.1 * Math.max(0, Math.sin(12 * a)) : 1;
-      const x = cx + rx * bump * Math.cos(a), y = cy + ry * bump * Math.sin(a);
-      k ? cctx.lineTo(x, y) : cctx.moveTo(x, y);
+    // torn membrane: pieces of a ring, drifting apart
+    for (let k = 0; k < 9; k++) {
+      const piece = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.05, 8, 16, 0.45), m);
+      piece.rotation.set(Math.PI / 2 + 0.3 * Math.sin(k * 2.3), 0, k / 9 * 2 * Math.PI);
+      piece.position.y = 0.15 * Math.sin(k * 1.7);
+      cellG.add(piece);
     }
-    cctx.closePath(); cctx.fill(); cctx.stroke();
-    if (ratio < 1.15 && ratio > 0.85) {   // biconcave: paler centre
-      cctx.beginPath(); cctx.ellipse(cx, cy, rx * 0.4, ry * 0.4, 0, 0, Math.PI * 2); cctx.fillStyle = red + '22'; cctx.fill();
-    }
-  }
+  } else cellG.add(new THREE.Mesh(cellGeometry(ratio), m));
+  cellView.invalidate();
   let txt;
   if (Math.abs(out - INSIDE) <= 0.03) txt = `Isotonic: ${out.toFixed(2)} mol/L of particles outside, like inside. No net flow; the cell keeps its shape.`;
   else if (out < INSIDE) txt = burst ? `Strongly hypotonic (${out === 0 ? 'pure water' : out.toFixed(2) + ' mol/L'} outside): water rushed in and the cell burst (hemolysis).`
@@ -141,12 +158,8 @@ function drawCell() {
   $('os-cell-note').textContent = txt;
 }
 
-function loop(now) {
-  if (!visible) return;
-  if (!reduced) tick();
-  draw(now);
-  if (!reduced) requestAnimationFrame(loop);
-}
+// runs in the view's frame loop, so it pauses while the container is off screen
+const loop = () => { if (reduced) return false; tick(); draw(performance.now()); return true; };
 function sync() { readout(); draw(performance.now()); }
 
 for (const el of [cIn, TIn, PaIn]) el.addEventListener('input', () => { crossR = crossL = 0; sync(); });
@@ -160,8 +173,6 @@ $('os-presets').addEventListener('click', e => {
   $('os-i').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === b.dataset.i));
   crossR = crossL = 0; sync();
 });
-new IntersectionObserver(es => { const was = visible; visible = es[0].isIntersecting; if (visible && !was) requestAnimationFrame(loop); }).observe(cv);
-new ResizeObserver(() => { draw(performance.now()); drawCell(); }).observe(cv);
-setInterval(() => { if (visible && !reduced) readout(); }, 500);
+setInterval(() => { if (view.onScreen && !reduced) readout(); }, 500);
 sync();
-requestAnimationFrame(loop);
+view.animate(loop);

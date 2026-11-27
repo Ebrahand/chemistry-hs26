@@ -1,9 +1,10 @@
 // Module 3: molecules moving in a box with a left and a right half. W(n) = C(N, n) microstates for n molecules on the left.
 
 import { sci } from '../assets/format.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme } from '../assets/scene3d.js';
 
 const $ = id => document.getElementById(id);
-const nIn = $('ms-N'), cv = $('ms-box'), ctx = cv.getContext('2d');
+const nIn = $('ms-N'), cv = $('ms-box');
 const KB = 1.380649e-23;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
@@ -15,46 +16,52 @@ function binom(N, k) {
 }
 const bigNum = x => x < 1e6 ? x.toLocaleString('en-US').replace(/,/g, ' ') : sci(x, 3);
 
-let P = [], running = !window.matchMedia('(prefers-reduced-motion: reduce)').matches, visible = true, last = 0, lastN = -1;
-const AR = 1.6;   // box width / height, as in .sim-box.wide
+let P = [], running = !window.matchMedia('(prefers-reduced-motion: reduce)').matches, lastN = -1;
+const AR = 1.6, DEPTH = 0.8;   // box width / height, depth / height
 
 function place(allLeft) {
   const N = +nIn.value;
   P = Array.from({ length: N }, () => {
-    const a = Math.random() * 2 * Math.PI, v = 0.5 + Math.random() * 0.25;
+    const d = new THREE.Vector3().randomDirection().multiplyScalar(0.5 + Math.random() * 0.25);
     return { x: (allLeft ? 0.03 + Math.random() * 0.44 : 0.03 + Math.random() * 0.94) * AR, y: 0.05 + Math.random() * 0.9,
-      vx: v * Math.cos(a), vy: v * Math.sin(a) };
+      z: (0.05 + Math.random() * 0.9) * DEPTH, vx: d.x, vy: d.y, vz: d.z };
   });
 }
 
 function step(dt) {
   for (const p of P) {
-    const turn = (Math.random() - 0.5) * 2.5 * dt;   // a little randomness so they mix like real collisions
-    const c = Math.cos(turn), s = Math.sin(turn);
-    [p.vx, p.vy] = [p.vx * c - p.vy * s, p.vx * s + p.vy * c];
-    p.x += p.vx * dt; p.y += p.vy * dt;
+    // a little randomness so they mix like real collisions: turn the velocity by a small random angle
+    const v = turnV.set(p.vx, p.vy, p.vz), sp = v.length();
+    v.add(kick.randomDirection().multiplyScalar(sp * 1.25 * Math.sqrt(dt))).setLength(sp);
+    p.vx = v.x; p.vy = v.y; p.vz = v.z;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
     if (p.x < 0.02) { p.x = 0.02; p.vx = Math.abs(p.vx); }
     if (p.x > AR - 0.02) { p.x = AR - 0.02; p.vx = -Math.abs(p.vx); }
     if (p.y < 0.02) { p.y = 0.02; p.vy = Math.abs(p.vy); }
     if (p.y > 0.98) { p.y = 0.98; p.vy = -Math.abs(p.vy); }
+    if (p.z < 0.02) { p.z = 0.02; p.vz = Math.abs(p.vz); }
+    if (p.z > DEPTH - 0.02) { p.z = DEPTH - 0.02; p.vz = -Math.abs(p.vz); }
   }
 }
+const turnV = new THREE.Vector3(), kick = new THREE.Vector3();
 
+// the box in 3D, with a see-through wall marking the two halves
+const view = new View(cv, { az: -0.35, el: 0.3, extent: [AR / 2 + 0.05, 0.55, DEPTH / 2] });
+glassBox(view, [AR, 1, DEPTH]);
+const divider = new THREE.Mesh(new THREE.PlaneGeometry(DEPTH, 1), mat('--plot-axis', 'basic', { transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
+divider.rotation.y = Math.PI / 2;
+view.scene.add(divider);
+view.label('left half', { at: [-AR / 4, -0.5, DEPTH / 2], cls: 'tick', anchor: 't', dy: 6 });
+view.label('right half', { at: [AR / 4, -0.5, DEPTH / 2], cls: 'tick', anchor: 't', dy: 6 });
+const balls = new Swarm(view, 60, { geometry: geo.sphere });
+let cL = col('--c0'), cR = col('--c1');
+onTheme(() => { cL = col('--c0'); cR = col('--c1'); draw(); });
 function draw() {
-  const w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
-  if (!w) return;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  ctx.strokeStyle = css('--plot-axis'); ctx.setLineDash([5, 5]); ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = css('--text-muted'); ctx.font = `12px ${getComputedStyle(document.body).fontFamily}`;
-  ctx.textAlign = 'center'; ctx.fillText('left half', w / 4, h - 8); ctx.fillText('right half', 3 * w / 4, h - 8);
-  const r = Math.max(3, Math.min(8, w / (6 * Math.sqrt(P.length + 4))));
-  for (const p of P) {
-    ctx.beginPath(); ctx.arc(p.x / AR * w, p.y * h, r, 0, 2 * Math.PI);
-    ctx.fillStyle = p.x < AR / 2 ? css('--c0') : css('--c1'); ctx.fill();
-  }
+  const r = Math.max(0.025, Math.min(0.06, 0.2 / Math.sqrt(P.length + 4)));
+  balls.begin();
+  for (const p of P) balls.put(p.x - AR / 2, p.y - 0.5, p.z - DEPTH / 2, r, p.x < AR / 2 ? cL : cR);
+  balls.end();
+  view.invalidate();
 }
 
 function bars(n) {
@@ -99,20 +106,13 @@ function readout() {
       : 'They keep moving at random, so the split drifts towards the middle, where most of the microstates are.');
 }
 
-function loop(t) {
-  const dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
-  if (visible) {
-    if (running) step(dt);
-    draw(); readout();
-  }
-  requestAnimationFrame(loop);
-}
+// runs in the view's frame loop, so it pauses while the box is off screen
+const tick = dt => { if (!running) return false; step(Math.min(0.05, dt)); draw(); readout(); return true; };
 
-nIn.addEventListener('input', () => { $('ms-N-out').textContent = nIn.value; place(true); lastN = -1; });
-$('ms-left').addEventListener('click', () => { place(true); lastN = -1; });
-$('ms-pause').addEventListener('click', () => { running = !running; $('ms-pause').textContent = running ? 'Pause' : 'Run'; });
-new IntersectionObserver(es => { visible = es[0].isIntersecting; }).observe(cv);
+const restart = () => { place(true); lastN = -1; draw(); readout(); if (running) view.animate(tick); };
+nIn.addEventListener('input', () => { $('ms-N-out').textContent = nIn.value; restart(); });
+$('ms-left').addEventListener('click', restart);
+$('ms-pause').addEventListener('click', () => { running = !running; $('ms-pause').textContent = running ? 'Pause' : 'Run'; if (running) view.animate(tick); });
 $('ms-N-out').textContent = nIn.value;
 $('ms-pause').textContent = running ? 'Pause' : 'Run';
-place(true);
-requestAnimationFrame(loop);
+restart();

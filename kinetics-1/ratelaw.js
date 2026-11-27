@@ -4,6 +4,7 @@
 // Everything runs in the browser; nothing is stored or sent.
 
 import { Plot } from '../assets/plot.js';
+import { THREE, View, Swarm, glassBox, geo, col, onTheme } from '../assets/scene3d.js';
 import { sig, sci, superscript, kUnit, parseNumber } from '../assets/format.js';
 
 const $ = id => document.getElementById(id);
@@ -43,30 +44,26 @@ function powerText(f, p) {
   return (f === 0.5 ? `(${base})` : base) + superscript(p);
 }
 
-// 24 places in a 6 × 4 grid, filled in a fixed scrambled order so molecules look spread out
-const SLOTS = [8, 21, 3, 14, 18, 1, 11, 23, 6, 16, 0, 13, 20, 4, 9, 22, 2, 15, 19, 7, 12, 5, 17, 10];
+// Two flasks in 3D, before and after. 36 places in a 4 × 3 × 3 grid, filled in a fixed scrambled order.
+const SLOTS = [17, 4, 30, 11, 25, 0, 21, 34, 8, 14, 28, 2, 19, 32, 6, 23, 12, 35, 1, 27, 9, 16, 31, 5, 20, 13, 33, 3, 26, 10, 18, 29, 7, 22, 15, 24];
+const flaskView = new View($('ex-flasks'), { az: -0.3, el: 0.3, extent: [1.95, 0.85, 0.7], radius: 2 });
+const FL_W = 1.5, FL_GAP = 1.0;
+for (const sx of [-1, 1]) glassBox(flaskView, [FL_W, 1.1, 1.1]).position.x = sx * FL_GAP;
+const flA = new Swarm(flaskView, 40, { geometry: geo.sphere }), flB = new Swarm(flaskView, 40, { geometry: geo.cube });
+const flLabels = [-1, 1].map(sx => flaskView.label('', { at: [sx * FL_GAP, -0.55, 0.55], anchor: 't', dy: 8, cls: 'chip' }));
+const cube = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.4, 0.6, 0));
+let flc = { A: col('--c1'), B: col('--c2') };
+onTheme(() => { flc = { A: col('--c1'), B: col('--c2') }; renderExplorer(); });
 
-function flaskSVG(nA, nB, label) {
-  const cols = 6, r = 6, w = 120, h = 92;
-  const dots = [];
+function fillFlask(cx, nA, nB) {
   // interleave A and B so the flask looks mixed
   const mixed = [];
-  for (let a = nA, b = nB; a > 0 || b > 0; a--, b--) {
-    if (a > 0) mixed.push('A');
-    if (b > 0) mixed.push('B');
-  }
+  for (let a = nA, b = nB; a > 0 || b > 0; a--, b--) { if (a > 0) mixed.push('A'); if (b > 0) mixed.push('B'); }
   mixed.forEach((kind, i) => {
-    const slot = SLOTS[i];
-    const cx = 14 + (slot % cols) * 18.4, cy = 15 + Math.floor(slot / cols) * 20.5;
-    dots.push(kind === 'A'
-      ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="var(--c1)"/>`
-      : `<rect x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}" rx="2" fill="var(--c2)"/>`);
+    const s = SLOTS[i % SLOTS.length], gx = s % 4, gy = Math.floor(s / 4) % 3, gz = Math.floor(s / 12);
+    const x = cx + (gx - 1.5) * 0.32, y = (gy - 1) * 0.3, z = (gz - 1) * 0.3;
+    if (kind === 'A') flA.put(x, y, z, 0.085, flc.A); else flB.put(x, y, z, 0.15, flc.B, cube);
   });
-  return `<div class="flask">
-    <svg viewBox="0 0 ${w} ${h}" aria-hidden="true">
-      <rect x="1" y="1" width="${w - 2}" height="${h - 2}" rx="10" fill="var(--bg)" stroke="var(--border)" stroke-width="1.5"/>
-      ${dots.join('')}
-    </svg>${label}</div>`;
 }
 
 function renderExplorer() {
@@ -77,10 +74,13 @@ function renderExplorer() {
   $('ex-how').textContent =
     `${powerText(fA, m)} × ${powerText(fB, n)} = ${fraction(Math.pow(fA, m))} × ${fraction(Math.pow(fB, n))} = ${fraction(ratio)}`;
   const base = 4;
-  $('ex-flasks').innerHTML =
-    flaskSVG(base, base, 'before') +
-    '<span class="flask-arrow" aria-hidden="true">→</span>' +
-    flaskSVG(Math.round(base * fA), Math.round(base * fB), `after: [A] ×${factorText(fA)}, [B] ×${factorText(fB)}`);
+  flA.begin(); flB.begin();
+  fillFlask(-FL_GAP, base, base);
+  fillFlask(FL_GAP, Math.round(base * fA), Math.round(base * fB));
+  flA.end(); flB.end();
+  flLabels[0].set('before');
+  flLabels[1].set(`after: [A] ×${factorText(fA)}, [B] ×${factorText(fB)}`);
+  flaskView.invalidate();
   const total = m + n;
   $('ex-units').innerHTML =
     `<span class="swatch o1"></span> A &nbsp; <span class="swatch o2" style="border-radius:2px"></span> B &nbsp;·&nbsp; ` +

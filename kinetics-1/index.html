@@ -221,7 +221,7 @@
             <p class="ratelaw" id="ex-law"></p>
             <p class="ratio"><span class="muted small">the rate is multiplied by</span><br><strong id="ex-ratio"></strong></p>
             <p class="ratio-how" id="ex-how"></p>
-            <div class="flasks" id="ex-flasks"></div>
+            <canvas id="ex-flasks" class="flasks3d" role="img" aria-label="Two flasks of molecules, before and after the concentrations are changed"></canvas>
             <p class="small muted" id="ex-units"></p>
           </div>
         </div>
@@ -432,12 +432,8 @@
               <output id="t-out"></output>
             </div>
 
-            <div class="boxes" aria-label="Molecules of A left in each flask">
-              <div class="box" id="box0"><h4><span class="swatch o0"></span>Zero order</h4><canvas></canvas><p></p></div>
-              <div class="box" id="box1"><h4><span class="swatch o1"></span>First order</h4><canvas></canvas><p></p></div>
-              <div class="box" id="box2"><h4><span class="swatch o2"></span>Second order</h4><canvas></canvas><p></p></div>
-            </div>
-            <p class="small muted" style="margin:6px 0 0">Each flask starts with 100 molecules of A (filled dots). Hollow dots have reacted.</p>
+            <canvas id="orders-boxes" class="sim-box wide" style="margin-top:16px" role="img" aria-label="Three flasks, one per order, with the molecules of A that are left at time t"></canvas>
+            <p class="small muted" style="margin:6px 0 0">Each flask starts with 100 molecules of A (coloured balls). The small grey balls have reacted.</p>
           </div>
         </div>
 

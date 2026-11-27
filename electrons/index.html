@@ -385,7 +385,7 @@
           </ul>
         </div>
         <figure class="figure">
-          <svg id="screen-svg" viewBox="0 0 330 240" role="img" aria-label="Sodium atom: nucleus with 11 protons, 10 core electrons screening it, one valence electron outside"></svg>
+          <canvas id="screen-svg" class="sim-box" style="max-width:340px" role="img" aria-label="Sodium atom in 3D: nucleus with 11 protons, 10 core electrons screening it, one valence electron outside"></canvas>
           <figcaption class="small muted">Sodium. The 10 core electrons cancel most of the nuclear charge.</figcaption>
         </figure>
       </div>
@@ -460,7 +460,7 @@
       </p>
       <div class="lab" id="ion-lab">
         <div class="btn-row" id="ion-sets" role="group" aria-label="Choose a comparison"></div>
-        <div class="figure" style="margin-top:12px"><svg id="ion-svg" viewBox="0 0 640 220" role="img" aria-label="Atoms and ions drawn to scale"></svg></div>
+        <canvas id="ion-svg" class="sim-box wide" style="margin-top:12px;aspect-ratio:16/7" role="img" aria-label="Atoms and ions as spheres drawn to scale"></canvas>
         <div class="callout" id="ion-note" aria-live="polite"></div>
         <p class="small muted" style="margin:8px 0 0">Drawn to scale. Ionic radii in ionic solids (Brown Fig. 7.8);
           atomic radii as in the map above.</p>

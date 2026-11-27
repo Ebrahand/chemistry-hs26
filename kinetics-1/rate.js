@@ -1,9 +1,10 @@
 // Module 1: what is a reaction rate?
-//  - particle simulation of A -> B (first order, stochastic)
+//  - particle simulation of A -> B (first order, stochastic) in a rotatable 3D box (assets/scene3d.js)
 //  - average rate (secant) versus instantaneous rate (tangent)
 //  - rate and stoichiometry for 2 N2O5 -> 4 NO2 + O2
 
-import { Plot, cssColor } from '../assets/plot.js';
+import { Plot } from '../assets/plot.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme } from '../assets/scene3d.js';
 import { sig, sci } from '../assets/format.js';
 
 const $ = id => document.getElementById(id);
@@ -14,16 +15,24 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').match
 // ---------------------------------------------------------------------------
 const SIM = { N: 150, k: 0.08, tEnd: 40, speed: 4 }; // k in s⁻¹ (simulation time); speed = sim s per real s
 const simPlot = new Plot($('sim-plot'));
-const box = $('sim-box');
+// the molecules move in a 3D box that can be turned and zoomed
+const boxView = new View($('sim-box'), { az: -0.5, el: 0.38, radius: 1.75 });
+glassBox(boxView, [2, 2, 2]);
+const swA = new Swarm(boxView, SIM.N, { geometry: geo.sphere });
+const swB = new Swarm(boxView, SIM.N, { geometry: geo.cube });
+const swF = new Swarm(boxView, SIM.N, { material: mat('--c2', 'basic', { transparent: true, opacity: 0.3, depthWrite: false }) });
+const WHITE = new THREE.Color(1, 1, 1);
+let cA = col('--c1'), cB = col('--c2');
+onTheme(() => { cA = col('--c1'); cB = col('--c2'); drawBox(); });
 let mols = [], history = [], simT = 0, playing = false, raf = 0, lastTs = 0;
 
 function resetSim() {
   stopSim();
-  mols = Array.from({ length: SIM.N }, () => ({
-    x: Math.random(), y: Math.random(),
-    vx: (Math.random() - 0.5) * 0.25, vy: (Math.random() - 0.5) * 0.25,
-    isA: true, flash: 0,
-  }));
+  mols = Array.from({ length: SIM.N }, () => {
+    const v = new THREE.Vector3().randomDirection().multiplyScalar(0.06 + Math.random() * 0.12);
+    return { x: Math.random(), y: Math.random(), z: Math.random(), vx: v.x, vy: v.y, vz: v.z, isA: true, flash: 0,
+      q: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, 0)), spin: Math.random() - 0.5 };
+  });
   simT = 0;
   history = [[0, SIM.N]];
   drawSim();
@@ -33,9 +42,10 @@ function stepSim(dt) {
   const p = 1 - Math.exp(-SIM.k * dt); // chance that one A molecule reacts during dt
   for (const m of mols) {
     if (!reduceMotion) {
-      m.x += m.vx * dt; m.y += m.vy * dt;
+      m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
       if (m.x < 0) { m.x = -m.x; m.vx *= -1; } if (m.x > 1) { m.x = 2 - m.x; m.vx *= -1; }
       if (m.y < 0) { m.y = -m.y; m.vy *= -1; } if (m.y > 1) { m.y = 2 - m.y; m.vy *= -1; }
+      if (m.z < 0) { m.z = -m.z; m.vz *= -1; } if (m.z > 1) { m.z = 2 - m.z; m.vz *= -1; }
     }
     if (m.isA && Math.random() < p) { m.isA = false; m.flash = 1; }
     m.flash = Math.max(0, m.flash - dt * 0.8);
@@ -56,26 +66,21 @@ function recentRate(window = 4) {
   return dt > 0.5 ? (then[1] - now[1]) / dt : NaN;
 }
 
-function drawBox() {
-  const ctx = box.getContext('2d');
-  const w = box.clientWidth, h = box.clientHeight;
-  if (!w) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (box.width !== Math.round(w * dpr)) { box.width = Math.round(w * dpr); box.height = Math.round(h * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const cA = cssColor('--c1'), cB = cssColor('--c2'), pad = 8, r = Math.max(3, w / 75);
+const spinQ = new THREE.Quaternion(), spinAxis = new THREE.Vector3(0.3, 1, 0.2).normalize();
+function drawBox(dt = 0) {
+  const r = 0.055, L = 0.92;   // molecules stay inside the walls of the 2 × 2 × 2 box
+  swA.begin(); swB.begin(); swF.begin();
   for (const m of mols) {
-    const x = pad + m.x * (w - 2 * pad), y = pad + m.y * (h - 2 * pad);
-    if (m.flash > 0) {
-      ctx.beginPath(); ctx.arc(x, y, r * (1 + 2.5 * m.flash), 0, Math.PI * 2);
-      ctx.fillStyle = cB; ctx.globalAlpha = 0.25 * m.flash; ctx.fill(); ctx.globalAlpha = 1;
+    const x = (m.x * 2 - 1) * L, y = (m.y * 2 - 1) * L, z = (m.z * 2 - 1) * L;
+    if (m.isA) swA.put(x, y, z, r, cA);
+    else {
+      if (dt && !reduceMotion) m.q.multiply(spinQ.setFromAxisAngle(spinAxis, m.spin * dt * 2));
+      swB.put(x, y, z, r * 1.7, cB, m.q);
     }
-    ctx.beginPath();
-    if (m.isA) { ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = cA; }
-    else { ctx.rect(x - r, y - r, 2 * r, 2 * r); ctx.fillStyle = cB; }
-    ctx.fill();
+    if (m.flash > 0) swF.put(x, y, z, r * (1 + 3 * m.flash), WHITE);
   }
+  swA.end(); swB.end(); swF.end();
+  boxView.invalidate();
 }
 
 function drawSim() {
@@ -109,6 +114,7 @@ function loop(ts) {
   // a few sub-steps keep the motion smooth
   for (let i = 0; i < 4; i++) stepSim(dt / 4);
   drawSim();
+  drawBox(dtReal);
   if (simT >= SIM.tEnd) { stopSim(); $('sim-play').textContent = '▶ Start'; return; }
   raf = requestAnimationFrame(loop);
 }
@@ -124,7 +130,6 @@ $('sim-play').addEventListener('click', () => {
   raf = requestAnimationFrame(loop);
 });
 $('sim-reset').addEventListener('click', resetSim);
-new ResizeObserver(drawBox).observe(box);
 
 // ---------------------------------------------------------------------------
 // Average versus instantaneous rate: [A] = [A]0 exp(−kt), illustrative values

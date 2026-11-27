@@ -3,7 +3,20 @@
 // Speed-up factor e^(ΔEa/RT) and the equivalent temperature.
 
 import { sig, sci } from '../assets/format.js';
-import { View3D, rgb, css, arrow, text, dashed, pathEnergy, ease, heightRamp, rampColor, surfaceItems } from './view3d.js';
+import { THREE, View, mat, onTheme, zUp, rampColor, gridSurface, tube, dimArrow, dashes, onTop, disposeTree } from '../assets/scene3d.js';
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+// smooth step with zero slope at both ends
+const ease = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+// energy along a path through [[x, E], ...] with a horizontal tangent at every point (plateaus, peaks, dips)
+function pathEnergy(pts, x) {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, e0] = pts[i - 1], [x1, e1] = pts[i];
+    if (x <= x1) return e0 + (e1 - e0) * ease((x - x0) / (x1 - x0));
+  }
+  return pts[pts.length - 1][1];
+}
 
 const $ = id => document.getElementById(id);
 const R = 8.314, DE = -40;   // kJ/mol, ΔE of the reaction (the same on both routes)
@@ -35,53 +48,54 @@ function energy(x, y, cat) {
   return L + r * Math.max(0, Ea + 25 - L) * Math.sin(Math.PI * t) ** 2;
 }
 
-function draw(view) {
-  const { ctx, w, h } = view.frame();
-  if (!w) return;
+// ---------- 3D scene (built with z up, turned into three.js coordinates by zUp) ----------
+const view = new View($('cat-diagram'), { az: -1.95 + Math.PI / 2, el: 0.72, extent: [1.35, 0.7, 0.9] });
+const land = new THREE.Group();
+view.scene.add(land);
+const L = {};
+for (const [k, t, c] of [['ea', 'Eₐ', 'title'], ['ec', 'Eₐ,cat', 'title'], ['int', 'intermediate', 'tick'], ['de', 'ΔE', 'title'],
+  ['rea', 'reactants', 'tick'], ['pro', 'products', 'tick'], ['axis', 'reaction progress →', 'tick']]) L[k] = view.label(t, { cls: c });
+L.ec.el.style.color = L.int.el.style.color = 'var(--c2)';
+const P3 = (x, y, E) => zUp([WX(x), WY(y), Z(E)]);
+
+function draw() {
+  disposeTree(land); land.clear();
   const cat = Ec < Ea;
-  const vp = { cx: w / 2, cy: h * 0.5, S: Math.min(w / 2.9, h / 2.4), D: 6 };
   const Eg = XS.map(x => YS.map(y => energy(x, y, cat)));
-  const Elo = DE, Ehi = Ea + 25, ramp = heightRamp();
-  const items = surfaceItems(view, vp, { nx: NX, ny: NY, X: XS.map(WX), Y: YS.map(WY), Z: Eg.map(r => r.map(Z)) },
-    (i, j) => rampColor(ramp, ((Eg[i][j] + Eg[i + 1][j + 1]) / 2 - Elo + 10) / (Ehi - Elo + 10)), { every: 5 });
-  // the two routes, drawn on the surface in short pieces so that the ridge can hide them
-  const routes = [[YU, routeU(), rgb('--text-muted')]].concat(cat ? [[YC, routeC(), rgb('--c2')]] : []);
-  for (const [y0, pts, col] of routes) {
-    let prev = null;
-    for (let k = 0; k <= 80; k++) {
-      const x = 0.08 + k / 80 * 0.84, p = view.project([WX(x), WY(y0), Z(pathEnergy(pts, x)) + 0.012], vp);
-      if (prev) { const a = prev; items.push({ d: (a[2] + p[2]) / 2 + 0.02, fn: c => { c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(p[0], p[1]); c.strokeStyle = css(col); c.lineWidth = 3; c.stroke(); } }); }
-      prev = p;
-    }
-  }
-  view.paint(items);
-
-  // annotations: heights of the passes above the reactant basin, and ΔE
-  const at = (x, y, E) => view.project([WX(x), WY(y), Z(E)], vp);
-  const muted = rgb('--text-muted'), green = rgb('--c2');
-  const U0 = at(0.5, YU, 0), Ua = at(0.5, YU, Ea);
-  dashed(ctx, [[at(0.16, YU, 0)[0], at(0.16, YU, 0)[1]], [U0[0], U0[1]]], muted, 1.2);
-  arrow(ctx, U0[0], U0[1], Ua[1], muted, 'Eₐ');
+  const Elo = DE, Ehi = Ea + 25;
+  land.add(gridSurface({ nx: NX, ny: NY, at: (i, j) => P3(XS[i], YS[j], Eg[i][j]), color: (i, j) => rampColor((Eg[i][j] - Elo + 10) / (Ehi - Elo + 10)), every: 5 }));
+  // the two routes, just above the surface
+  const lift = new THREE.Vector3(0, 0.012, 0);
+  const route = (y0, pts) => Array.from({ length: 81 }, (_, k) => { const x = 0.08 + k / 80 * 0.84; return P3(x, y0, pathEnergy(pts, x)).add(lift); });
+  land.add(tube(route(YU, routeU()), 0.012, mat('--text-muted', 'lambert')));
+  if (cat) land.add(tube(route(YC, routeC()), 0.012, mat('--c2', 'lambert')));
+  const dash = (a, b, token) => { for (const d of dashes([a, b], 0.04, 0.03)) land.add(onTop(tube(d, 0.004, mat(token, 'basic')))); };
+  const mid = (a, b) => a.clone().add(b).multiplyScalar(0.5);
+  // heights of the passes above the reactant basin, and ΔE
+  const U0 = P3(0.5, YU, 0), Ua = P3(0.5, YU, Ea);
+  dash(P3(0.16, YU, 0), U0, '--text-muted');
+  land.add(onTop(dimArrow(U0, Ua, 0.009, mat('--text-muted', 'lambert'))));
+  L.ea.pos.copy(mid(U0, Ua)); L.ea.dx = 16;
+  L.ec.show = L.int.show = cat;
   if (cat) {
-    const C0 = at(0.36, YC, 0), Ca = at(0.36, YC, Ec);
-    dashed(ctx, [[at(0.16, YC, 0)[0], at(0.16, YC, 0)[1]], [C0[0], C0[1]]], green, 1.2);
-    arrow(ctx, C0[0], C0[1], Ca[1], green, 'Eₐ,cat', 'left');
-    const I = at(0.52, YC, EI);
-    text(ctx, 'intermediate', I[0], I[1] + 22, green, { size: 12 });
+    const C0 = P3(0.36, YC, 0), Ca = P3(0.36, YC, Ec);
+    dash(P3(0.16, YC, 0), C0, '--c2');
+    land.add(onTop(dimArrow(C0, Ca, 0.009, mat('--c2', 'lambert'))));
+    L.ec.pos.copy(mid(C0, Ca)); L.ec.dx = -26;
+    L.int.pos.copy(P3(0.52, YC, EI)); L.int.dy = 18;
   }
-  const P0 = at(0.92, 0.5, 0), Pd = at(0.92, 0.5, DE);
-  dashed(ctx, [[at(0.1, 0.5, 0)[0], at(0.1, 0.5, 0)[1]], [P0[0], P0[1]]], muted, 1);
-  arrow(ctx, P0[0], P0[1], Pd[1], rgb('--text'), 'ΔE');
-  const Rl = at(0.06, 0.5, 0), Pl = at(0.94, 0.5, DE);
-  text(ctx, 'reactants', Rl[0], Rl[1] + 22, '--text-muted');
-  text(ctx, 'products', Pl[0], Pl[1] + 24, '--text-muted');
-  // axis along the front edge
-  const a0 = at(0.05, 0, DE), a1 = at(0.95, 0, DE);
-  ctx.strokeStyle = css(rgb('--plot-axis')); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(a0[0], a0[1]); ctx.lineTo(a1[0], a1[1]); ctx.stroke();
-  text(ctx, 'reaction progress →', (a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2 + 18, '--text-muted', { size: 12 });
+  const P0 = P3(0.92, 0.5, 0), Pd = P3(0.92, 0.5, DE);
+  dash(P3(0.1, 0.5, 0), P0, '--text-muted');
+  land.add(onTop(dimArrow(P0, Pd, 0.009, mat('--text', 'lambert'))));
+  L.de.pos.copy(mid(P0, Pd)); L.de.dx = 16;
+  L.rea.pos.copy(P3(0.06, 0.5, 0)); L.rea.dy = 18;
+  L.pro.pos.copy(P3(0.94, 0.5, DE)); L.pro.dy = 20;
+  const a0 = P3(0.05, 0, DE), a1 = P3(0.95, 0, DE);
+  land.add(tube([a0, a1], 0.004, mat('--plot-axis', 'basic')));
+  L.axis.pos.copy(mid(a0, a1)); L.axis.dy = 16;
+  view.invalidate();
 }
-
-const view = new View3D($('cat-diagram'), draw, { az: -1.95, el: 0.72, minEl: 0.1 });
+onTheme(draw);
 
 function render() {
   Ea = +eIn.value;
@@ -106,7 +120,7 @@ function render() {
       `Without the catalyst you would have to heat it to about ${(Teq - 273.15).toFixed(0)} °C for the same effect. ` +
       (T > 500 ? 'At high temperature the same ΔEₐ helps less, because RT is larger: one reason enzymes, which work at body temperature, are so effective.'
         : 'Enzymes often lower Eₐ even more than this.');
-  view.redraw();
+  draw();
 }
 eIn.addEventListener('input', render);
 lIn.addEventListener('input', render);

@@ -1,55 +1,63 @@
 // Module 4: a mixture of N₂, O₂ and Ar in one box (V = 24.5 L, 25 °C). Partial pressures and mole fractions.
 
-import { cssColor } from '../assets/plot.js';
+import { THREE, View, Swarm, glassBox, geo, col, onTheme } from '../assets/scene3d.js';
 import { R } from './data.js';
 
 const $ = id => document.getElementById(id);
 const V = 24.5, T = 298.15, PER_MOL = 60;
 const SP = [
-  { id: 'dal-a', f: 'N₂', col: '--c1' },
-  { id: 'dal-b', f: 'O₂', col: '--c0' },
-  { id: 'dal-c', f: 'Ar', col: '--c2' },
+  { id: 'dal-a', f: 'N₂', col: '--c1', atoms: 2 },
+  { id: 'dal-b', f: 'O₂', col: '--c0', atoms: 2 },
+  { id: 'dal-c', f: 'Ar', col: '--c2', atoms: 1 },
 ];
-const canvas = $('dal-sim'), ctx = canvas.getContext('2d');
-const dots = SP.map(() => []);   // per species: [{x, y, vx, vy}] in unit-square coordinates
+const canvas = $('dal-sim');
+const dots = SP.map(() => []);   // per species: [{x, y, z, vx, vy, vz, e (axis), spin}] in unit-cube coordinates
 
 function sync() {
   SP.forEach((s, i) => {
     const N = Math.round(+$(s.id).value * PER_MOL), list = dots[i];
     while (list.length < N) {
-      const a = Math.random() * Math.PI * 2, sp = 0.12 + Math.random() * 0.12;
-      list.push({ x: Math.random(), y: Math.random(), vx: sp * Math.cos(a), vy: sp * Math.sin(a) });
+      const v = new THREE.Vector3().randomDirection().multiplyScalar(0.12 + Math.random() * 0.12);
+      list.push({ x: Math.random(), y: Math.random(), z: Math.random(), vx: v.x, vy: v.y, vz: v.z,
+        e: new THREE.Vector3().randomDirection(), k: new THREE.Vector3().randomDirection(), spin: 1 + Math.random() * 2 });
     }
     list.length = N;
   });
 }
 
+// one box, three gases; N₂ and O₂ as two-atom molecules that tumble, Ar as single atoms
+const view = new View(canvas, { az: -0.5, el: 0.35, radius: 1.75 });
+glassBox(view, [2, 2, 2]);
+const swarms = SP.map(sp => new Swarm(view, 2 * PER_MOL * sp.atoms, { geometry: geo.sphereLo }));
+let colours = SP.map(sp => col(sp.col));
+onTheme(() => { colours = SP.map(sp => col(sp.col)); draw(); });
+const r = 0.045;
 function draw() {
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  if (!w) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  SP.forEach((s, i) => {
-    ctx.fillStyle = cssColor(s.col);
-    for (const d of dots[i]) { ctx.beginPath(); ctx.arc(4 + d.x * (w - 8), 4 + d.y * (h - 8), 3.2, 0, Math.PI * 2); ctx.fill(); }
+  SP.forEach((sp, i) => {
+    const sw = swarms[i];
+    sw.begin();
+    for (const d of dots[i]) {
+      const x = (d.x * 2 - 1) * 0.94, y = (d.y * 2 - 1) * 0.94, z = (d.z * 2 - 1) * 0.94;
+      if (sp.atoms === 1) sw.put(x, y, z, r * 1.1, colours[i]);
+      else for (const sg of [-1, 1]) sw.put(x + sg * d.e.x * r * 0.85, y + sg * d.e.y * r * 0.85, z + sg * d.e.z * r * 0.85, r, colours[i]);
+    }
+    sw.end();
   });
+  view.invalidate();
 }
-let raf = 0, last = 0, visible = false;
-function loop(t) {
-  if (!visible) { raf = 0; return; }
-  const dt = Math.min(0.05, (t - (last || t)) / 1000); last = t;
+const axis = new THREE.Vector3();
+view.animate(dt => {
+  dt = Math.min(0.05, dt);
   for (const list of dots) for (const d of list) {
-    d.x += d.vx * dt; d.y += d.vy * dt;
-    if (d.x < 0) { d.x = 0; d.vx = Math.abs(d.vx); } if (d.x > 1) { d.x = 1; d.vx = -Math.abs(d.vx); }
-    if (d.y < 0) { d.y = 0; d.vy = Math.abs(d.vy); } if (d.y > 1) { d.y = 1; d.vy = -Math.abs(d.vy); }
+    d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+    for (const [c, v] of [['x', 'vx'], ['y', 'vy'], ['z', 'vz']]) {
+      if (d[c] < 0) { d[c] = 0; d[v] = Math.abs(d[v]); } if (d[c] > 1) { d[c] = 1; d[v] = -Math.abs(d[v]); }
+    }
+    d.e.applyAxisAngle(axis.copy(d.k), d.spin * dt).normalize();
   }
   draw();
-  raf = requestAnimationFrame(loop);
-}
-new IntersectionObserver(es => { visible = es[0].isIntersecting; if (visible && !raf) { last = 0; raf = requestAnimationFrame(loop); } }).observe(canvas);
-new ResizeObserver(draw).observe(canvas);
+  return true;
+});
 
 function render() {
   sync();
@@ -77,7 +85,7 @@ function render() {
   $('dal-note').innerHTML = !ntot ? 'An empty box: no molecules, no pressure.'
     : `Each gas pushes on the walls as if it were alone: P(O₂) = X(O₂) × P<sub>total</sub> = ${ntot ? (n[1] / ntot).toFixed(3) : 0} × ${Ptot.toFixed(1)} kPa = ${Pi[1].toFixed(1)} kPa. ` +
       (air ? 'These are the proportions of dry air at 1 atm.' : 'Add argon: the pressures of N₂ and O₂ do not change, only the total grows.');
-  if (!raf) draw();
+  draw();
 }
 SP.forEach(s => $(s.id).addEventListener('input', render));
 render();

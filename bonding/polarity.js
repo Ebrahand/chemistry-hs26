@@ -1,6 +1,6 @@
-// Module 2: electronegativity difference, bond polarity, and partial charges of the hydrogen halides.
+// Module 2: electronegativity difference, bond polarity (3D electron cloud), and partial charges of the hydrogen halides.
 
-import { cssColor } from '../assets/plot.js';
+import { THREE, View, geo, mat, arrow, disposeTree } from '../assets/scene3d.js';
 import { BY_SYM } from '../assets/elements.js';
 
 const $ = id => document.getElementById(id);
@@ -21,44 +21,46 @@ const METALS = new Set(['Li', 'Na', 'K', 'Cs', 'Mg', 'Ca', 'Al']);
   }
   const syncA = chips($('en-a'), () => A, v => { A = v; });
   const syncB = chips($('en-b'), () => B, v => { B = v; });
-  const cv = $('en-canvas'), ctx = cv.getContext('2d');
+  // the two atoms and the bonding electron cloud in 3D: the cloud bulges towards the more electronegative atom
+  const view = new View($('en-canvas'), { az: 0.25, el: 0.25, extent: [1.4, 0.75, 0.6] });
+  const scene = new THREE.Group();
+  view.scene.add(scene);
+  const L = { a: view.label('', { cls: 'title' }), b: view.label('', { cls: 'title' }), da: view.label('', { cls: 'title' }), db: view.label('', { cls: 'title' }), mu: view.label('', { cls: 'tick' }) };
+  const cap = document.createElement('div');
+  cap.className = 'v3d-caption';
+  view.wrap.append(cap);
 
   function draw() {
-    const w = cv.clientWidth, H = cv.clientHeight; if (!w) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, H);
+    disposeTree(scene); scene.clear();
     const ea = BY_SYM[A].en, eb = BY_SYM[B].en, d = eb - ea;
     const shift = Math.max(-1, Math.min(1, d / 3));          // + towards B
-    const xa = w * 0.32, xb = w * 0.68, y = H * 0.45, R = Math.min(H * 0.36, w * 0.2);
-    const cE = cssColor('--c1');
+    const xa = -0.6, xb = 0.6;
     const wa = 0.5 - 0.45 * shift, wb = 0.5 + 0.45 * shift;   // share of the bonding pair near each atom
+    // the cloud: nested see-through shells around each atom, bigger and denser where the pair spends more time
     for (const [x, wgt] of [[xa, wa], [xb, wb]]) {
-      const g = ctx.createRadialGradient(x, y, 2, x, y, R * (0.75 + 0.6 * wgt));
-      const al = Math.round(40 + 200 * wgt).toString(16).padStart(2, '0');
-      g.addColorStop(0, cE + al); g.addColorStop(1, cE + '00');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R * (0.75 + 0.6 * wgt), 0, 7); ctx.fill();
+      const R = 0.5 * (0.75 + 0.6 * wgt);
+      for (const f of [1, 0.75, 0.5]) {
+        const m = new THREE.Mesh(geo.sphere, mat('--c1', 'basic', { transparent: true, opacity: 0.07 + 0.24 * wgt, depthWrite: false }));
+        m.scale.setScalar(R * f); m.position.x = x;
+        scene.add(m);
+      }
+      const nuc = new THREE.Mesh(geo.sphere, mat('--text-muted', 'standard', { roughness: 0.4 }));
+      nuc.scale.setScalar(0.05); nuc.position.x = x;
+      scene.add(nuc);
     }
-    const font = getComputedStyle(document.body).fontFamily, text = cssColor('--text');
-    ctx.fillStyle = text; ctx.font = `700 ${Math.round(R * 0.45)}px ${font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(A, xa, y); ctx.fillText(B, xb, y);
-    if (A === B || Math.abs(d) < 0.05) {
-      ctx.font = `13px ${font}`; ctx.fillStyle = cssColor('--text-muted');
-      ctx.fillText('shared equally: no dipole', w / 2, H - 14);
-      return;
+    L.a.set(A).at(xa, 0.12, 0); L.b.set(B).at(xb, 0.12, 0); L.a.dy = L.b.dy = -14;
+    const polar = !(A === B || Math.abs(d) < 0.05);
+    L.da.show = L.db.show = L.mu.show = polar;
+    cap.textContent = polar ? '' : 'shared equally: no dipole';
+    if (polar) {
+      const neg = d > 0 ? xb : xa, pos = d > 0 ? xa : xb;
+      L.da.set('δ−').at(neg, 0.62, 0); L.da.el.style.color = 'var(--c1)';
+      L.db.set('δ+').at(pos, 0.62, 0); L.db.el.style.color = 'var(--c0)';
+      // dipole vector, lecture convention: from − to +
+      scene.add(arrow([neg, -0.72, 0], [pos, -0.72, 0], 0.015, mat('--text', 'lambert')));
+      L.mu.set('μ (from − to +, as in the lecture)').at(0, -0.72, 0); L.mu.dy = -14;
     }
-    const neg = d > 0 ? xb : xa, pos = d > 0 ? xa : xb;
-    ctx.font = `600 ${Math.max(14, R * 0.3)}px ${font}`;
-    ctx.fillStyle = cssColor('--c1'); ctx.fillText('δ−', neg, y - R * 0.95);
-    ctx.fillStyle = cssColor('--c0'); ctx.fillText('δ+', pos, y - R * 0.95);
-    // dipole vector, lecture convention: from − to +
-    const ay = H - 18;
-    ctx.strokeStyle = text; ctx.fillStyle = text; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(neg, ay); ctx.lineTo(pos + (pos > neg ? -8 : 8), ay); ctx.stroke();
-    ctx.beginPath(); const dir = pos > neg ? 1 : -1;
-    ctx.moveTo(pos, ay); ctx.lineTo(pos - dir * 10, ay - 5); ctx.lineTo(pos - dir * 10, ay + 5); ctx.fill();
-    ctx.font = `12px ${font}`; ctx.fillStyle = cssColor('--text-muted');
-    ctx.fillText('μ (from − to +, as in the lecture)', (xa + xb) / 2, ay - 10);
+    view.invalidate();
   }
 
   function update() {
@@ -81,7 +83,6 @@ const METALS = new Set(['Li', 'Na', 'K', 'Cs', 'Mg', 'Ca', 'Al']);
     $('en-note').innerHTML = note;
     draw();
   }
-  new ResizeObserver(draw).observe(cv);
   update();
 }
 

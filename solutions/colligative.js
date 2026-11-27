@@ -2,6 +2,7 @@
 // and ΔTb = i·Kb·m, ΔTf = i·Kf·m for several solvents.
 
 import { Plot, cssColor } from '../assets/plot.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme } from '../assets/scene3d.js';
 import { water, K0, ATM, solveT, solveTdec } from '../assets/chem.js';
 import { fix } from '../assets/format.js';
 
@@ -20,7 +21,16 @@ const segValue = (id, cb) => {
   const PW = water.vap(298.15) / 1000;          // kPa, water at 25 °C (3.17)
   const PB = 75 * 0.133322, PT = 22 * 0.133322; // benzene and toluene at 20 °C: 75 and 22 torr
   const plot = new Plot($('ra-plot'));
-  const xIn = $('ra-x'), box = $('ra-box'), ctx = box.getContext('2d');
+  const xIn = $('ra-x');
+  // the liquid and its vapour in a 3D box: 40 liquid sites (5 × 4 × 2) in the lower half, vapour above
+  const view = new View($('ra-box'), { az: -0.45, el: 0.3, radius: 1.55 });
+  glassBox(view, [2, 2, 1.4]);
+  const liq = new THREE.Mesh(new THREE.BoxGeometry(2 * 0.995, 0.95, 1.4 * 0.995), mat('--accent', 'basic', { transparent: true, opacity: 0.12, depthWrite: false }));
+  liq.position.y = -1 + 0.95 / 2;
+  view.scene.add(liq);
+  const balls = new Swarm(view, 80, { geometry: geo.sphereLo });
+  let lastBox = null;
+  onTheme(() => lastBox && drawBox(...lastBox));
   let mode = 'nv';
   // fixed scrambled order of the 40 liquid sites, so the coloured ones are spread out
   const order = [...Array(40).keys()].map(i => [i, Math.sin(i * 12.9898) * 43758.5453 % 1]).sort((a, b) => a[1] - b[1]).map(a => a[0]);
@@ -28,25 +38,23 @@ const segValue = (id, cb) => {
   const vapSeed = [...Array(28).keys()]
     .map(k => [k, (Math.sin(k * 78.233) * 43758.5453) % 1])
     .sort((a, b) => a[1] - b[1])
-    .map(([k]) => [((k % 7) + 0.5 + 0.35 * Math.sin(k * 5.1)) / 7, (Math.floor(k / 7) + 0.5 + 0.3 * Math.sin(k * 2.7)) / 4]);
+    .map(([k]) => [((k % 7) + 0.5 + 0.35 * Math.sin(k * 5.1)) / 7, (Math.floor(k / 7) + 0.5 + 0.3 * Math.sin(k * 2.7)) / 4, 0.5 + 0.38 * Math.sin(k * 3.3)]);
 
   function drawBox(xLiq, nVapA, nVapB, colA, colB) {
-    const w = box.clientWidth, h = box.clientHeight; if (!w) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (box.width !== Math.round(w * dpr)) { box.width = Math.round(w * dpr); box.height = Math.round(h * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = cssColor('--accent-soft'); ctx.fillRect(0, h * 0.5, w, h * 0.5);
-    const r = w * 0.04;
+    lastBox = [xLiq, nVapA, nVapB, colA, colB];
+    const cA = col(colA), cB = col(colB), r = 0.075;
     const nB = Math.round(xLiq * 40);   // sites taken by the second component
+    balls.begin();
     for (let k = 0; k < 40; k++) {
-      const i = order[k], cx = (i % 8 + 0.5) / 8 * w, cy = h * 0.5 + (Math.floor(i / 8) + 0.5) / 5 * h * 0.5;
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = k < nB ? colB : colA; ctx.fill();
+      const i = order[k], gx = i % 5, gz = Math.floor(i / 5) % 4, gy = Math.floor(i / 20);
+      balls.put((gx - 2) * 0.36, -0.82 + gy * 0.3, (gz - 1.5) * 0.3, r, k < nB ? cB : cA);
     }
     for (let k = 0; k < nVapA + nVapB; k++) {
-      const [sx, sy] = vapSeed[k];
-      ctx.beginPath(); ctx.arc((0.06 + 0.88 * sx) * w, (0.05 + 0.38 * sy) * h, r, 0, Math.PI * 2);
-      ctx.fillStyle = k < nVapA ? colA : colB; ctx.fill();
+      const [sx, sy, sz] = vapSeed[k];
+      balls.put((sx - 0.5) * 1.76, 0.92 - sy * 0.82, (sz - 0.5) * 1.2, r, k < nVapA ? cA : cB);
     }
+    balls.end();
+    view.invalidate();
   }
 
   function render() {
@@ -98,7 +106,6 @@ const segValue = (id, cb) => {
     render();
   });
   xIn.addEventListener('input', render);
-  new ResizeObserver(render).observe(box);
   render();
 }
 

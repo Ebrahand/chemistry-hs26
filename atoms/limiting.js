@@ -2,25 +2,17 @@
 
 import { molarMass, formulaHTML } from '../assets/formula.js';
 import { sig } from '../assets/format.js';
+import { THREE, View, tube, mat, disposeTree } from '../assets/scene3d.js';
+import { molecule } from '../assets/mol3d.js';
 
 const $ = id => document.getElementById(id);
 
-/* ---------- molecule pictures ---------- */
-// atoms of each molecule: [element, dx, dy] in units of the atom radius
-const MOL = {
-  H2: [['H', -0.8, 0], ['H', 0.8, 0]],
-  O2: [['O', -0.85, 0], ['O', 0.85, 0]],
-  N2: [['N', -0.85, 0], ['N', 0.85, 0]],
-  H2O: [['O', 0, 0], ['H', -1.25, 0.8], ['H', 1.25, 0.8]],
-  NH3: [['N', 0, 0], ['H', -1.35, 0.7], ['H', 1.35, 0.7], ['H', 0, -1.45]],
-  CH4: [['C', 0, 0], ['H', -1.3, -0.75], ['H', 1.3, -0.75], ['H', -1.3, 0.85], ['H', 1.3, 0.85]],
-  CO2: [['O', -1.7, 0], ['C', 0, 0], ['O', 1.7, 0]],
-};
-const SIZE = { H: 0.75, O: 1, N: 1, C: 1 };
-const R = 7;
-function molSVG(f, x, y) {
-  return MOL[f].map(([el, dx, dy]) => `<circle cx="${(x + dx * R).toFixed(1)}" cy="${(y + dy * R).toFixed(1)}" r="${(R * SIZE[el]).toFixed(1)}" fill="var(--atom-${el})" stroke="var(--text)" stroke-width=".7"/>`).join('');
-}
+/* ---------- molecule pictures: real 3D molecules, before and after ---------- */
+const lrView = new View($('lr-diagram'), { az: 0, el: 0.25, extent: [3.05, 1, 0.3] });
+const lrScene = new THREE.Group();
+lrView.scene.add(lrScene);
+let lrLabels = [];
+const R = 0.1, CELL = 0.5, PER_ROW = 5;
 
 const PIC = [
   { re: [['H2', 2], ['O2', 1]], pr: [['H2O', 2]] },
@@ -41,25 +33,35 @@ function renderPic() {
   const x = Math.min(Math.floor(a / va), Math.floor(b / vb));   // how many times the reaction runs
   const before = [[fa, a], [fb, b]];
   const after = [[fa, a - va * x], [fb, b - vb * x], ...r.pr.map(([f, v]) => [f, v * x])];
-  const W = 540, colW = 250, cell = 40, perRow = 6;
-  const rowsOf = list => list.reduce((t, [, n]) => t + Math.max(1, Math.ceil(n / perRow)), 0);
-  const H = 40 + Math.max(rowsOf(before), rowsOf(after)) * cell + list2gap(before, after);
-  function list2gap(p, q) { return Math.max(p.length, q.length) * 16; }
-  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  // each substance gets its own rows of molecules, one panel for before and one for after
+  disposeTree(lrScene); lrScene.clear();
+  for (const L of lrLabels) lrView.removeLabel(L);
+  lrLabels = [];
+  const rowsOf = list => list.reduce((t, [, n]) => t + Math.max(1, Math.ceil(n / PER_ROW)), 0) + list.length * 0.45;
+  const H = Math.max(rowsOf(before), rowsOf(after)) * CELL;
   const panel = (x0, title, list) => {
-    s += `<text x="${x0}" y="16" font-size="13" font-weight="700" fill="var(--text)">${title}</text>`;
-    let y = 36;
+    lrLabels.push(lrView.label(title, { at: [x0 + 1.15, H / 2 + 0.25, 0], cls: 'title', anchor: 'b' }));
+    let y = H / 2;
     for (const [f, n] of list) {
-      s += `<text x="${x0}" y="${y + 4}" font-size="12" fill="var(--text-muted)">${n} ${uni(f)}</text>`;
-      y += 16;
-      for (let i = 0; i < n; i++) s += molSVG(f, x0 + 18 + (i % perRow) * cell, y + Math.floor(i / perRow) * cell + 8);
-      y += Math.max(1, Math.ceil(n / perRow)) * cell;
+      lrLabels.push(lrView.label(`${n} ${uni(f)}`, { at: [x0, y, 0], cls: 'tick', anchor: 'l' }));
+      y -= 0.45 * CELL + CELL / 2;
+      for (let i = 0; i < n; i++) {
+        const g = molecule(f, R);
+        g.position.set(x0 + 0.15 + (i % PER_ROW) * CELL, y - Math.floor(i / PER_ROW) * CELL, 0);
+        g.rotation.set(0.3 * Math.sin(i * 2.1), 0.5 * Math.cos(i * 1.3), 0.25 * Math.sin(i));
+        lrScene.add(g);
+      }
+      y -= (Math.max(1, Math.ceil(n / PER_ROW)) - 0.5) * CELL;
     }
   };
-  panel(4, 'Before', before);
-  s += `<text x="${colW + 14}" y="${H / 2}" font-size="26" fill="var(--text-muted)">⟶</text>`;
-  panel(colW + 44, 'After', after.filter(([, n]) => n > 0).length ? after : [[fa, 0]]);
-  $('lr-diagram').innerHTML = s + '</svg>';
+  panel(-2.95, 'Before', before);
+  lrScene.add(tube([new THREE.Vector3(-0.3, 0, 0), new THREE.Vector3(0.15, 0, 0)], 0.015, mat('--text-muted', 'basic')));
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 16), mat('--text-muted', 'basic'));
+  head.rotation.z = -Math.PI / 2; head.position.set(0.2, 0, 0); lrScene.add(head);
+  panel(0.55, 'After', after.filter(([, n]) => n > 0).length ? after : [[fa, 0]]);
+  lrView.opts.extent = [3.05, H / 2 + 0.35, 0.3];
+  lrView._needFit = true;
+  lrView.invalidate();
 
   let note = `The reaction needs ${va} ${fa} for every ${vb} ${fb}. It can run ${x} time${x === 1 ? '' : 's'}. `;
   const leftA = a - va * x, leftB = b - vb * x;

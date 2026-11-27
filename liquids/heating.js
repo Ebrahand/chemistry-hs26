@@ -1,6 +1,7 @@
 // Module 3: heating (or cooling) curve of water at 1 atm, with a segment-by-segment heat calculation.
 
 import { Plot, cssColor } from '../assets/plot.js';
+import { View, Swarm, glassBox, geo, col, onTheme } from '../assets/scene3d.js';
 import { fix } from '../assets/format.js';
 
 const CS = { s: 2.03, l: 4.18, g: 1.84 };   // J g⁻¹ K⁻¹
@@ -111,50 +112,58 @@ function render() {
   if (!playing) drawBox(performance.now());
 }
 
-/* ---------- molecule picture ---------- */
-const box = $('hc-box'), bctx = box.getContext('2d');
+/* ---------- molecule picture: 36 molecules in a 3D box ---------- */
 const NM = 36;
 const rnd = (() => { let s = 3; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
-const lattice = [...Array(NM)].map((_, i) => [0.18 + 0.128 * (i % 6) + (Math.floor(i / 6) % 2) * 0.064, 0.88 - 0.1 * Math.floor(i / 6)]);
+// ice: a regular 4 × 3 × 3 lattice on the floor of the box (y from −1 to 1)
+const lattice = [...Array(NM)].map((_, i) => {
+  const gx = i % 4, gz = Math.floor(i / 4) % 3, gy = Math.floor(i / 12);
+  return [(gx - 1.5) * 0.3 + (gy % 2) * 0.15, -0.85 + gy * 0.27, (gz - 1) * 0.3 + (gy % 2) * 0.1];
+});
 // liquid: still packed (same density as the lattice, roughly) but disordered
-const liquidPos = lattice.map(([x, y]) => [x + 0.09 * (rnd() - 0.5), y + 0.07 * (rnd() - 0.5)]);
-const phaseSeed = [...Array(NM)].map(() => [rnd() * 6.28, rnd() * 6.28, 0.6 + rnd()]);
-let playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches, visible = true;
+const liquidPos = lattice.map(p => p.map(v => v + 0.1 * (rnd() - 0.5)));
+const phaseSeed = [...Array(NM)].map(() => [rnd() * 6.28, rnd() * 6.28, 0.6 + rnd(), rnd() * 6.28]);
+let playing = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const view = new View($('hc-box'), { az: -0.4, el: 0.3, radius: 1.6 });
+glassBox(view, [2, 2, 1.2]);
+const balls = new Swarm(view, NM, { geometry: geo.sphereLo });
+let cC = col('--c1'), cG = col('--c0');
+onTheme(() => { cC = col('--c1'); cG = col('--c0'); drawBox(performance.now()); });
 
 function drawBox(now) {
-  const w = box.clientWidth, h = box.clientHeight; if (!w || !here) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (box.width !== Math.round(w * dpr)) { box.width = Math.round(w * dpr); box.height = Math.round(h * dpr); }
-  bctx.setTransform(dpr, 0, 0, dpr, 0, 0); bctx.clearRect(0, 0, w, h);
+  if (!here) return;
   const t = playing ? now / 1000 : 0;
-  const T = here.T, col = cssColor('--c1'), colG = cssColor('--c0');
+  const T = here.T;
   let nLiq = 0, nGas = 0;
   if (here.phase === 'l') nLiq = NM;
   else if (here.phase === 'g') nGas = NM;
   else if (here.phase === 'sl') nLiq = Math.round(here.liq * NM);
   else if (here.phase === 'lg') { nLiq = NM; nGas = Math.round(here.gas * NM); }
+  balls.begin();
   for (let i = 0; i < NM; i++) {
-    const [p1, p2, sp] = phaseSeed[i];
-    let x, y, c = col;
+    const [p1, p2, sp, p3] = phaseSeed[i];
+    let x, y, z, c = cC;
     if (i >= NM - nGas) {        // vapour: anywhere in the box, fast
       const v = 0.6 + 0.004 * Math.max(0, T - 100);
       const top = here.phase === 'lg';   // with liquid still present, the vapour stays above it
-      x = 0.5 + 0.42 * Math.sin(sp * v * t + p1);
-      y = top ? 0.19 + 0.13 * Math.sin(sp * v * 1.3 * t + p2) : 0.5 + 0.42 * Math.sin(sp * v * 1.3 * t + p2); c = colG;
+      x = 0.85 * Math.sin(sp * v * t + p1);
+      y = top ? 0.45 + 0.45 * Math.sin(sp * v * 1.3 * t + p2) : 0.85 * Math.sin(sp * v * 1.3 * t + p2);
+      z = 0.5 * Math.sin(sp * v * 0.8 * t + p3); c = cG;
     } else if (i < nLiq) {       // liquid: packed but disordered, slow wandering
-      const a = 0.03 + 0.0006 * Math.max(0, T);
-      x = liquidPos[i][0] + a * Math.sin(sp * 1.1 * t + p1); y = liquidPos[i][1] + a * Math.sin(sp * 0.9 * t + p2);
+      const a = 0.06 + 0.0012 * Math.max(0, T);
+      [x, y, z] = liquidPos[i];
+      x += a * Math.sin(sp * 1.1 * t + p1); y += a * Math.sin(sp * 0.9 * t + p2); z += a * Math.sin(sp * t + p3);
     } else {                     // ice: lattice, vibration grows with temperature
-      const a = 0.006 + 0.0003 * Math.max(0, T + 50);
-      x = lattice[i][0] + a * Math.sin(9 * sp * t + p1); y = lattice[i][1] + a * Math.sin(8 * sp * t + p2);
+      const a = 0.012 + 0.0006 * Math.max(0, T + 50);
+      [x, y, z] = lattice[i];
+      x += a * Math.sin(9 * sp * t + p1); y += a * Math.sin(8 * sp * t + p2); z += a * Math.sin(7 * sp * t + p3);
     }
-    bctx.beginPath(); bctx.arc(x * w, y * h, w * 0.033, 0, Math.PI * 2); bctx.fillStyle = c; bctx.fill();
+    balls.put(x, y, z, 0.075, c);
   }
+  balls.end();
+  view.invalidate();
 }
-function loop(now) { drawBox(now); if (playing && visible) requestAnimationFrame(loop); }
-new IntersectionObserver(es => { const was = visible; visible = es[0].isIntersecting; if (visible && !was && playing) requestAnimationFrame(loop); }).observe(box);
-new ResizeObserver(() => drawBox(performance.now())).observe(box);
+if (playing) view.animate(() => { drawBox(performance.now()); return playing; });
 
 for (const el of [mIn, T1in, T2in, qIn]) el.addEventListener('input', render);
 render();
-if (playing) requestAnimationFrame(loop);

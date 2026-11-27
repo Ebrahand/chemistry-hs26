@@ -1,5 +1,7 @@
 // Module 1: conductivity tester. What is in the solution (ions or molecules), and does the bulb light?
 
+import { THREE, View, mat, col, onTheme, beaker, tube, disposeTree } from '../assets/scene3d.js';
+
 const $ = id => document.getElementById(id);
 
 // units: particles each formula unit gives when dissolved; weak: drawn as mostly molecules with one ionized
@@ -24,9 +26,43 @@ $('el-pick').addEventListener('click', e => {
 
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
+// ---------- the tester in 3D: beaker, two electrodes, wires, battery and bulb ----------
+const view = new View($('el-diagram'), { az: -0.35, el: 0.28, extent: [1.15, 1.12, 0.5], target: [0, 1.05, 0] });
+const fixed = new THREE.Group(), sample = new THREE.Group();
+view.scene.add(fixed, sample);
+const BR = 1.05, LEVEL = 1.0, EX = 0.62;
+let bulbGlass, halo, labels = [];
+function buildFixed() {
+  disposeTree(fixed); fixed.clear();
+  fixed.add(beaker({ r: BR, h: 1.25, level: LEVEL, liquid: '--c1', opacity: 0.1 }));
+  const metal = mat('--text-muted', 'standard', { roughness: 0.4, metalness: 0.5 });
+  for (const x of [-EX, EX]) {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.0, 0.35), metal);
+    e.position.set(x, 0.75, 0);
+    fixed.add(e);
+  }
+  // wires from the electrodes up to the battery and the bulb
+  const wire = mat('--text-muted', 'lambert');
+  const V = (x, y) => new THREE.Vector3(x, y, 0);
+  fixed.add(tube([V(-EX, 1.25), V(-EX, 2.0), V(-0.42, 2.0)], 0.014, wire));
+  fixed.add(tube([V(-0.18, 2.0), V(0.08, 2.0)], 0.014, wire));
+  fixed.add(tube([V(0.36, 2.0), V(EX, 2.0), V(EX, 1.25)], 0.014, wire));
+  const battery = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.26, 24), mat('--c3', 'standard', { roughness: 0.5 }));
+  battery.rotation.z = Math.PI / 2; battery.position.set(-0.3, 2.0, 0);
+  fixed.add(battery);
+  bulbGlass = new THREE.Mesh(new THREE.SphereGeometry(0.15, 32, 16), new THREE.MeshStandardMaterial({ color: 0xffd54a, emissive: 0xffc400, transparent: true, opacity: 0.9 }));
+  bulbGlass.position.set(0.22, 2.0, 0);
+  halo = new THREE.Mesh(new THREE.SphereGeometry(0.4, 32, 16), new THREE.MeshBasicMaterial({ color: 0xffd54a, transparent: true, opacity: 0.2, depthWrite: false }));
+  halo.position.copy(bulbGlass.position);
+  fixed.add(bulbGlass, halo);
+  view.label('−', { at: [-EX, 1.32, 0], cls: 'title' });
+  view.label('+', { at: [EX, 1.32, 0], cls: 'title' });
+  view.label('battery', { at: [-0.3, 2.0, 0], cls: 'tick', dy: -18 });
+}
+buildFixed();
+onTheme(() => { buildFixed(); render(); });
+
 function render() {
-  const W = 420, H = 300;
-  const bx0 = 70, bx1 = 350, by0 = 110, by1 = 285;
   // particles
   const parts = [];
   if (cur.type === 'strong') for (let i = 0; i < 6; i++) for (const ion of cur.ions) parts.push({ ion: true, t: ion[0], q: ion[1] });
@@ -35,37 +71,34 @@ function render() {
   const r = rng(cur.k.length * 977 + cur.k.charCodeAt(0));
   const placed = [];
   for (const p of parts) {
-    for (let tries = 0; tries < 300; tries++) {
-      const x = bx0 + 24 + r() * (bx1 - bx0 - 48), y = by0 + 32 + r() * (by1 - by0 - 48);
-      const wNew = p.ion ? 13 : 36;
-      if (placed.every(o => Math.abs(o.x - x) > (wNew + (o.ion ? 13 : 36)) * 0.9 || Math.abs(o.y - y) > 26) && Math.abs(x - 120) > (p.ion ? 20 : 42) && Math.abs(x - 300) > (p.ion ? 20 : 42)) { placed.push({ ...p, x, y }); break; }
+    const size = p.ion ? 0.1 : 0.2;
+    for (let tries = 0; tries < 400; tries++) {
+      const a = r() * 2 * Math.PI, rad = Math.sqrt(r()) * (BR - 0.18);
+      const x = rad * Math.cos(a), z = rad * Math.sin(a), y = 0.15 + r() * (LEVEL - 0.3);
+      if (Math.abs(Math.abs(x) - EX) < 0.08 + size && Math.abs(z) < 0.25 + size) continue;   // not inside an electrode
+      if (placed.every(o => (o.x - x) ** 2 + (o.y - y) ** 2 + (o.z - z) ** 2 > (size + o.size + 0.08) ** 2)) { placed.push({ ...p, x, y, z, size }); break; }
     }
+  }
+  disposeTree(sample); sample.clear();
+  for (const L of labels) view.removeLabel(L);
+  labels = [];
+  for (const p of placed) {
+    let m;
+    if (p.ion) {
+      m = new THREE.Mesh(new THREE.SphereGeometry(0.1, 24, 16), mat(p.q > 0 ? '--c0' : '--c1', 'standard', { roughness: 0.45 }));
+    } else {
+      m = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.26, 6, 16), mat('--cB', 'standard', { roughness: 0.6 }));
+      m.rotation.set(r() * 3, r() * 3, Math.PI / 2 + (r() - 0.5));
+    }
+    m.position.set(p.x, p.y, p.z);
+    sample.add(m);
+    labels.push(view.label(p.t, { at: [p.x, p.y, p.z], cls: 'ion' }));
   }
   const glow = { strong: 1, weak: 0.3, non: 0, none: 0 }[cur.type];
-  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
-  // wires and bulb
-  s += `<path d="M 120 ${by0 + 60} L 120 40 L 146 40 M 158 40 L 194 40 M 226 40 L 300 40 L 300 ${by0 + 60}" fill="none" stroke="var(--text-muted)" stroke-width="2"/>`;
-  s += `<line x1="146" y1="26" x2="146" y2="54" stroke="var(--text)" stroke-width="2"/><line x1="158" y1="32" x2="158" y2="48" stroke="var(--text)" stroke-width="4"/><text x="152" y="72" text-anchor="middle" font-size="11" fill="var(--text-muted)">battery</text>`;
-  if (glow > 0) s += `<circle cx="210" cy="36" r="${18 + 16 * glow}" fill="#ffd54a" opacity="${0.25 * glow + 0.1}"/>`;
-  s += `<circle cx="210" cy="36" r="16" fill="${glow ? '#ffd54a' : 'var(--surface)'}" fill-opacity="${glow ? 0.35 + 0.65 * glow : 1}" stroke="var(--text)" stroke-width="1.5"/>`;
-  if (glow === 1) for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; s += `<line x1="${210 + 22 * Math.cos(a)}" y1="${36 + 22 * Math.sin(a)}" x2="${210 + 30 * Math.cos(a)}" y2="${36 + 30 * Math.sin(a)}" stroke="#e0a800" stroke-width="2"/>`; }
-  // beaker
-  s += `<rect x="${bx0}" y="${by0 + 14}" width="${bx1 - bx0}" height="${by1 - by0 - 14}" fill="var(--c1)" opacity=".10"/>`;
-  s += `<path d="M ${bx0} ${by0 - 10} L ${bx0} ${by1} L ${bx1} ${by1} L ${bx1} ${by0 - 10}" fill="none" stroke="var(--text)" stroke-width="2"/>`;
-  // electrodes
-  s += `<rect x="114" y="${by0 + 4}" width="12" height="100" fill="var(--text-muted)"/><rect x="294" y="${by0 + 4}" width="12" height="100" fill="var(--text-muted)"/>`;
-  s += `<text x="120" y="${by0 - 2}" text-anchor="middle" font-size="13" font-weight="700" fill="var(--text-muted)">−</text><text x="300" y="${by0 - 2}" text-anchor="middle" font-size="13" font-weight="700" fill="var(--text-muted)">+</text>`;
-  for (const p of placed) {
-    if (p.ion) {
-      const col = p.q > 0 ? '--c0' : '--c1';
-      s += `<circle cx="${p.x}" cy="${p.y}" r="13" fill="color-mix(in srgb, var(${col}) 30%, var(--surface))" stroke="var(${col})" stroke-width="1.5"/>`;
-      s += `<text x="${p.x}" y="${p.y + 4}" text-anchor="middle" font-size="${p.t.length > 4 ? 7.5 : 10}" font-weight="600" fill="var(--text)">${p.t}</text>`;
-    } else {
-      s += `<rect x="${p.x - 34}" y="${p.y - 10}" width="68" height="20" rx="10" fill="color-mix(in srgb, var(--cB) 45%, var(--surface))" stroke="var(--text-muted)"/>`;
-      s += `<text x="${p.x}" y="${p.y + 4}" text-anchor="middle" font-size="${p.t.length > 8 ? 8.5 : 10}" fill="var(--text)">${p.t}</text>`;
-    }
-  }
-  $('el-diagram').innerHTML = s + '</svg>';
+  bulbGlass.material.emissiveIntensity = glow * 1.6;
+  bulbGlass.material.color.set(glow ? 0xffd54a : col('--surface'));
+  halo.visible = glow > 0; halo.material.opacity = 0.12 + 0.2 * glow; halo.scale.setScalar(0.6 + 0.5 * glow);
+  view.invalidate();
   $('el-eq').textContent = cur.eq;
   const note = {
     strong: `<strong>Strong electrolyte.</strong> ${cur.name} breaks up completely into ions. The ions carry the current, so the bulb glows brightly.${cur.ions.length > 2 ? ' Each formula unit gives three ions, so this solution conducts even better than NaCl at the same concentration.' : ''}`,

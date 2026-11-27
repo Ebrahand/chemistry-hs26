@@ -2,6 +2,8 @@
 
 import { SPECIES, byId, sumProp, eqText, sgn, R, T0 } from '../assets/thermo.js';
 
+import { THREE, View, Swarm, geo, col, mat, onTheme, arrow, disposeTree } from '../assets/scene3d.js';
+
 const $ = id => document.getElementById(id);
 const sel = $('pv-rxn'), xIn = $('pv-x');
 const IDS = ['hydrogen', 'methane', 'propane', 'haber', 'lime', 'vapwater'];
@@ -13,6 +15,73 @@ const gasMoles = (eq, side) => Object.entries(eq)
   .filter(([sp, c]) => sp.endsWith('(g)') && Math.sign(c) === side)
   .reduce((a, [, c]) => a + Math.abs(c), 0);
 
+// ---------- the cylinder in 3D ----------
+const view = new View($('pv-diagram'), { az: 0.35, el: 0.28, extent: [1.45, 1.05, 0.7], target: [0.25, 0.95, 0] });
+const scene = new THREE.Group();
+view.scene.add(scene);
+const RC = 0.6, COND = 0.15, HMAX = 1.25;
+const L = {};
+for (const [k, c] of [['atm', 'tick'], ['gas', 'title'], ['mol', 'tick'], ['cond', 'tick'], ['q', 'title'], ['qtxt', 'tick']]) L[k] = view.label('', { cls: c });
+L.atm.set('atmosphere, P = 1 atm'); L.cond.set('solids / liquids');
+L.q.el.style.color = 'var(--c0)';
+const gasDots = new Swarm(view, 40, { geometry: geo.sphereLo });
+let lastArgs = null;
+onTheme(() => lastArgs && draw(...lastArgs));
+
+function draw(n, q) {
+  lastArgs = [n, q];
+  disposeTree(scene); scene.clear();
+  const r = byId(sel.value), ni = gasMoles(r.eq, -1), nf = gasMoles(r.eq, 1);
+  const gh = (n / Math.max(ni, nf, 1)) * HMAX, top = COND + gh;
+  // glass wall, base, condensed layer, gas, piston
+  const wallH = COND + HMAX + 0.35;
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(RC, RC, wallH, 48, 1, true), mat('--accent', 'basic', { transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
+  wall.position.y = wallH / 2;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(RC, 0.008, 6, 64), mat('--plot-axis', 'basic'));
+  rim.rotation.x = Math.PI / 2; rim.position.y = wallH;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(RC + 0.03, RC + 0.03, 0.04, 48), mat('--plot-axis', 'lambert'));
+  base.position.y = -0.02;
+  const cond = new THREE.Mesh(new THREE.CylinderGeometry(RC - 0.01, RC - 0.01, COND, 48), mat('--cB', 'lambert'));
+  cond.position.y = COND / 2;
+  scene.add(wall, rim, base, cond);
+  if (gh > 0.01) {
+    const gas = new THREE.Mesh(new THREE.CylinderGeometry(RC - 0.01, RC - 0.01, gh, 48), mat('--accent', 'basic', { transparent: true, opacity: 0.12, depthWrite: false }));
+    gas.position.y = COND + gh / 2;
+    scene.add(gas);
+  }
+  const piston = new THREE.Mesh(new THREE.CylinderGeometry(RC + 0.01, RC + 0.01, 0.08, 48), mat('--text-muted', 'standard', { roughness: 0.5, metalness: 0.3 }));
+  piston.position.y = top + 0.04;
+  scene.add(piston);
+  // the atmosphere pushing down on the piston
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2 + 0.4, x = 0.3 * Math.cos(a), z = 0.3 * Math.sin(a);
+    scene.add(arrow([x, top + 0.42, z], [x, top + 0.1, z], 0.012, mat('--plot-axis', 'lambert')));
+  }
+  // heat in or out, through the wall on the left
+  L.q.show = L.qtxt.show = Math.abs(q) > 0.01;
+  if (Math.abs(q) > 0.01) {
+    const y = COND + 0.25, out = q < 0, inner = [-RC - 0.05, y, 0], outer = [-RC - 0.75, y, 0];
+    scene.add(arrow(out ? inner : outer, out ? outer : inner, 0.03, mat('--c0', 'lambert')));
+    L.q.pos.set(-RC - 0.4, y, 0); L.q.dy = -18;
+    L.qtxt.set(`heat ${out ? 'out' : 'in'}`); L.qtxt.pos.set(-RC - 0.4, y, 0); L.qtxt.dy = 18;
+  }
+  L.q.set('q');
+  // a few gas molecules, deterministic positions
+  gasDots.begin();
+  const dots = Math.round(n * 6), c = col('--accent');
+  for (let k = 0; k < dots; k++) {
+    const u = (k * 0.6180339887) % 1, v = (k * 0.7548776662 + 0.3) % 1, w = (k * 0.5698402910 + 0.1) % 1;
+    const a = u * 2 * Math.PI, rr = Math.sqrt(w) * (RC - 0.06);
+    gasDots.put(rr * Math.cos(a), COND + 0.04 + v * Math.max(0, gh - 0.08), rr * Math.sin(a), 0.03, c);
+  }
+  gasDots.end();
+  L.atm.pos.set(RC + 0.15, top + 0.3, 0); L.atm.anchor = 'l';
+  L.gas.set(`${(n * VM).toFixed(1)} L gas`); L.gas.pos.set(RC + 0.15, COND + gh / 2, 0); L.gas.anchor = 'l'; L.gas.dy = -8;
+  L.mol.set(`${+n.toFixed(2)} mol`); L.mol.pos.set(RC + 0.15, COND + gh / 2, 0); L.mol.anchor = 'l'; L.mol.dy = 9;
+  L.cond.pos.set(RC + 0.15, COND / 2, 0); L.cond.anchor = 'l';
+  view.invalidate();
+}
+
 function render() {
   const r = byId(sel.value), x = +xIn.value;
   const dH = sumProp(r.eq, 'H');
@@ -21,45 +90,7 @@ function render() {
   const q = x * dH, w = -x * dn * RT, dE = q + w;
   $('pv-x-out').textContent = `${Math.round(x * 100)} %`;
 
-  // ---- drawing
-  const W = 520, H = 300, cx = 150, cw = 170, floor = 270, Hmax = 190;
-  const nmax = Math.max(ni, nf, 1);
-  const condensed = 26;                                  // solids/liquids: thin layer at the bottom
-  const gh = (n / nmax) * Hmax;
-  const pistonY = floor - condensed - gh;
-  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
-  s += `<text x="${cx + cw + 12}" y="${pistonY - 26}" font-size="12" fill="var(--text-muted)">atmosphere, P = 1 atm</text>`;
-  for (let k = 0; k < 4; k++) {
-    const ax = cx + 20 + k * 43;
-    s += `<line x1="${ax}" y1="${pistonY - 40}" x2="${ax}" y2="${pistonY - 18}" stroke="var(--plot-axis)" stroke-width="2"/>` +
-      `<path d="M${ax - 5},${pistonY - 22} L${ax},${pistonY - 14} L${ax + 5},${pistonY - 22} z" fill="var(--plot-axis)"/>`;
-  }
-  // cylinder walls
-  s += `<path d="M${cx},${floor - Hmax - condensed - 20} L${cx},${floor} L${cx + cw},${floor} L${cx + cw},${floor - Hmax - condensed - 20}" fill="none" stroke="var(--text)" stroke-width="3"/>`;
-  // condensed phase + gas
-  s += `<rect x="${cx + 2}" y="${floor - condensed}" width="${cw - 4}" height="${condensed - 2}" fill="var(--cB)"/>`;
-  s += `<text x="${cx + cw / 2}" y="${floor - 9}" font-size="11" text-anchor="middle" fill="var(--text)">solids / liquids</text>`;
-  if (gh > 0.5) s += `<rect x="${cx + 2}" y="${pistonY}" width="${cw - 4}" height="${gh}" fill="var(--accent-soft)"/>`;
-  // a few gas dots, deterministic positions
-  const dots = Math.round(n * 6);
-  for (let k = 0; k < dots; k++) {
-    const u = (k * 0.6180339887) % 1, v = (k * 0.7548776662 + 0.3) % 1;
-    s += `<circle cx="${cx + 10 + u * (cw - 20)}" cy="${pistonY + 6 + v * Math.max(0, gh - 12)}" r="3" fill="var(--accent)"/>`;
-  }
-  s += `<rect x="${cx - 2}" y="${pistonY - 12}" width="${cw + 4}" height="12" rx="2" fill="var(--text-muted)"/>`;
-  s += `<text x="${cx + cw + 12}" y="${pistonY + gh / 2 + 4}" font-size="13" fill="var(--text)">${(n * VM).toFixed(1)} L gas</text>`;
-  s += `<text x="${cx + cw + 12}" y="${pistonY + gh / 2 + 20}" font-size="12" fill="var(--text-muted)">${+n.toFixed(2)} mol</text>`;
-  // heat arrow on the left
-  if (Math.abs(q) > 0.01) {
-    const y = floor - 60, out = q < 0;
-    const x1 = out ? cx - 8 : 18, x2 = out ? 18 : cx - 8;
-    s += `<line x1="${x1}" y1="${y}" x2="${x2 + (out ? 10 : -10)}" y2="${y}" stroke="var(--c0)" stroke-width="6"/>` +
-      `<path d="M${x2 + (out ? 14 : -14)},${y - 9} L${x2},${y} L${x2 + (out ? 14 : -14)},${y + 9} z" fill="var(--c0)"/>` +
-      `<text x="${(x1 + x2) / 2}" y="${y - 12}" font-size="13" font-weight="700" text-anchor="middle" fill="var(--c0)">q</text>` +
-      `<text x="${(x1 + x2) / 2}" y="${y + 22}" font-size="11" text-anchor="middle" fill="var(--text-muted)">heat ${out ? 'out' : 'in'}</text>`;
-  }
-  s += '</svg>';
-  $('pv-diagram').innerHTML = s;
+  draw(n, q);
 
   const rows = [
     ['Reaction', eqText(r.eq)],

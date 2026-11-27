@@ -158,8 +158,8 @@
             </div>
           </div>
           <div>
-            <canvas id="pr-diagram" class="view3d" role="img" aria-label="Potential-energy surface of A + BC → AB + C over the A–B and B–C distances: two valleys joined by a mountain pass, the transition state. Activation energy and energy change are marked. Drag or use the arrow keys to rotate."></canvas>
-            <div class="legend"><span><i style="border-color:var(--text)"></i>reaction path</span><span><i style="border-color:var(--c3)"></i>the molecule</span><span>drag to rotate · double-click to reset</span></div>
+            <canvas id="pr-diagram" class="view3d" role="img" aria-label="Potential-energy surface of A + BC → AB + C over the A–B and B–C distances: two valleys joined by a mountain pass, the transition state. Activation energy and energy change are marked. Drag to rotate, pinch to zoom."></canvas>
+            <div class="legend"><span><i style="border-color:var(--text)"></i>reaction path</span><span>the atoms A, B and C ride along the path</span><span>drag to rotate · pinch to zoom · double-click to reset</span></div>
             <div class="callout" id="pr-note" aria-live="polite"></div>
           </div>
         </div>
@@ -208,8 +208,12 @@
             </div>
           </div>
           <div>
-            <canvas class="view3d" id="mb-plot" role="img" aria-label="Velocities of 3000 gas molecules as dots in 3D velocity space at two temperatures, with a sphere marking kinetic energy equal to the activation energy. Drag or use the arrow keys to rotate."></canvas>
-            <div class="legend"><span><i style="border-color:var(--c0)"></i>lower T</span><span><i style="border-color:var(--c1)"></i>higher T</span><span><i style="border-color:var(--text)"></i>sphere E = E<sub>a</sub></span><span>drag to rotate</span></div>
+            <div class="pair3d">
+              <canvas class="view3d" id="mb-plot1" role="img" aria-label="Velocities of 3000 gas molecules at the lower temperature as dots in 3D velocity space, with a sphere marking kinetic energy equal to the activation energy"></canvas>
+              <canvas class="view3d" id="mb-plot2" role="img" aria-label="The same at the higher temperature"></canvas>
+            </div>
+            <p class="small muted" id="mb-foot" style="margin:6px 0 0"></p>
+            <div class="legend"><span><i style="border-color:var(--c0)"></i>lower T</span><span><i style="border-color:var(--c1)"></i>higher T</span><span><i style="border-color:var(--text)"></i>sphere E = E<sub>a</sub></span><span>the two panels turn together</span></div>
             <div class="callout" id="mb-note" aria-live="polite"></div>
           </div>
         </div>
@@ -465,8 +469,8 @@
             </div>
           </div>
           <div>
-            <canvas id="cat-diagram" class="view3d" role="img" aria-label="Energy landscape with two routes from reactants to products: a high pass without catalyst, and two lower passes with an intermediate between them with the catalyst. Drag or use the arrow keys to rotate."></canvas>
-            <div class="legend"><span><i style="border-color:var(--text-muted)"></i>without catalyst</span><span><i style="border-color:var(--c2)"></i>with catalyst (two steps)</span><span>drag to rotate</span></div>
+            <canvas id="cat-diagram" class="view3d" role="img" aria-label="Energy landscape with two routes from reactants to products: a high pass without catalyst, and two lower passes with an intermediate between them with the catalyst. Drag to rotate, pinch to zoom."></canvas>
+            <div class="legend"><span><i style="border-color:var(--text-muted)"></i>without catalyst</span><span><i style="border-color:var(--c2)"></i>with catalyst (two steps)</span><span>drag to rotate · pinch to zoom</span></div>
             <div class="callout" id="cat-note" aria-live="polite"></div>
           </div>
         </div>

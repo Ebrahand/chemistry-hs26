@@ -4,7 +4,8 @@
 //   n = 1:  [A]t = [A]0 exp(-k t)
 //   n = 2:  1/[A]t = k t + 1/[A]0
 
-import { Plot, cssColor } from '../assets/plot.js';
+import { Plot } from '../assets/plot.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme } from '../assets/scene3d.js';
 import { sig } from '../assets/format.js';
 
 const ORDERS = [
@@ -169,7 +170,7 @@ function drawTable() {
   $('readout').querySelector('tbody').innerHTML = rows.join('');
 }
 
-// ---------- particle boxes ----------
+// ---------- particle boxes: three flasks side by side in one 3D view ----------
 function mulberry32(a) {
   return function () {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -178,48 +179,50 @@ function mulberry32(a) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+const BOX = 1.0, GAP = 1.35;
+const boxView = new View($('orders-boxes'), { az: -0.25, el: 0.42, extent: [2.0, 0.85, 0.6], radius: 2.2 });
 const boxes = ORDERS.map(o => {
   const rnd = mulberry32(1234 + o.n * 77);
   const dots = [];
+  // 100 molecules on a jittered 5 × 5 × 4 grid
   for (let i = 0; i < N_MOLECULES; i++) {
-    const gx = i % 10, gy = Math.floor(i / 10);
-    dots.push({ x: (gx + 0.5 + (rnd() - 0.5) * 0.55) / 10, y: (gy + 0.5 + (rnd() - 0.5) * 0.55) / 10, rank: rnd() });
+    const gx = i % 5, gy = Math.floor(i / 5) % 5, gz = Math.floor(i / 25);
+    dots.push({ x: (gx + 0.5 + (rnd() - 0.5) * 0.5) / 5, y: (gy + 0.5 + (rnd() - 0.5) * 0.5) / 5, z: (gz + 0.5 + (rnd() - 0.5) * 0.5) / 4, rank: rnd() });
   }
   // the order in which molecules react: lowest rank reacts first
   const sorted = [...dots].sort((a, b) => a.rank - b.rank);
   sorted.forEach((d, i) => (d.order = i));
-  const el = $('box' + o.n);
-  return { o, dots, el, canvas: el.querySelector('canvas'), label: el.querySelector('p') };
+  const cx = (o.n - 1) * GAP;
+  const frame = glassBox(boxView, [BOX, BOX, BOX]);
+  frame.position.x = cx;
+  const title = boxView.label(`${o.name} order`, { at: [cx, BOX / 2, -BOX / 2], anchor: 'b', dy: -6, cls: 'title', color: o.color });
+  const count = boxView.label('', { at: [cx, -BOX / 2, BOX / 2], anchor: 't', dy: 6, cls: 'tick' });
+  return { o, dots, cx, frame, title, count };
 });
+const full = new Swarm(boxView, 3 * N_MOLECULES, { geometry: geo.sphere });
+const ghost = new Swarm(boxView, 3 * N_MOLECULES, { material: mat('--cB', 'basic', { transparent: true, opacity: 0.35, depthWrite: false }) });
+let colors = ORDERS.map(o => col(o.color));
+onTheme(() => { colors = ORDERS.map(o => col(o.color)); drawBoxes(); });
+const WHITE = new THREE.Color(1, 1, 1), DIM = new THREE.Color(0.75, 0.75, 0.75);
 
 function drawBoxes() {
   const { A0, k, t, show } = state;
-  const empty = cssColor('--cB');
+  full.begin(); ghost.begin();
   for (const b of boxes) {
-    const cv = b.canvas, ctx = cv.getContext('2d');
-    const w = cv.clientWidth, h = cv.clientHeight;
-    if (!w) continue;
-    const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
     const frac = conc(b.o.n, k[b.o.n], A0, t) / A0;
     const nA = Math.round(frac * N_MOLECULES);
     const reacted = N_MOLECULES - nA;
-    const col = cssColor(b.o.color);
-    const r = Math.max(2.5, w / 34);
+    const on = show[b.o.n];
     for (const d of b.dots) {
-      ctx.beginPath();
-      ctx.arc(d.x * w, d.y * h, r, 0, Math.PI * 2);
-      if (d.order < reacted) {
-        ctx.strokeStyle = empty; ctx.lineWidth = 1.3; ctx.stroke();
-      } else {
-        ctx.fillStyle = col; ctx.fill();
-      }
+      const x = b.cx + (d.x - 0.5) * BOX * 0.9, y = (d.y - 0.5) * BOX * 0.9, z = (d.z - 0.5) * BOX * 0.9;
+      if (d.order < reacted) ghost.put(x, y, z, 0.03, on ? WHITE : DIM);
+      else full.put(x, y, z, 0.05, on ? colors[b.o.n] : DIM);
     }
-    b.label.textContent = `A left: ${nA} of ${N_MOLECULES}`;
-    b.el.classList.toggle('off', !show[b.o.n]);
+    b.count.set(`A left: ${nA} of ${N_MOLECULES}`);
+    b.title.el.style.opacity = on ? 1 : 0.4;
   }
+  full.end(); ghost.end();
+  boxView.invalidate();
 }
 
 // ---------- controls ----------
@@ -312,6 +315,5 @@ $('play').addEventListener('click', () => {
   raf = requestAnimationFrame(step);
 });
 
-new ResizeObserver(() => drawBoxes()).observe($('box0'));
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', render);
 render();

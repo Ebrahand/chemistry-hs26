@@ -1,32 +1,35 @@
-// Module 5: screening picture, property map of the periodic table, successive ionization energies,
-// ionic radii to scale, and a "compare two atoms" exercise.
+// Module 5: screening picture (3D), property map of the periodic table, successive ionization energies,
+// ionic radii to scale (3D spheres), and a "compare two atoms" exercise.
 
 import { Plot, cssColor } from '../assets/plot.js';
 import { ELEMENTS, BY_SYM, zeffSlater } from '../assets/elements.js';
 import { periodicTable } from '../assets/ptable.js';
+import { THREE, View, geo, mat } from '../assets/scene3d.js';
 
 const $ = id => document.getElementById(id);
-const NS = 'http://www.w3.org/2000/svg';
 
 /* ------------------------------------------------------------------ */
-/* Screening picture: sodium                                           */
+/* Screening picture: sodium, in 3D                                    */
 /* ------------------------------------------------------------------ */
 {
-  const svg = $('screen-svg');
-  const cx = 120, cy = 120;
-  let s = `<circle cx="${cx}" cy="${cy}" r="95" fill="none" stroke="var(--border)" stroke-dasharray="4 4"/>
-    <circle cx="${cx}" cy="${cy}" r="58" fill="color-mix(in srgb, var(--c1) 12%, transparent)" stroke="var(--border)"/>
-    <circle cx="${cx}" cy="${cy}" r="26" fill="none" stroke="var(--border)"/>`;
-  const e = (r, a, col) => `<circle cx="${(cx + r * Math.cos(a)).toFixed(1)}" cy="${(cy + r * Math.sin(a)).toFixed(1)}" r="5.5" fill="var(${col})"/>`;
-  for (let i = 0; i < 2; i++) s += e(26, Math.PI * i + 0.5, '--c1');
-  for (let i = 0; i < 8; i++) s += e(48, Math.PI * i / 4 + 0.2, '--c1');
-  s += e(95, -0.6, '--c0');
-  s += `<circle cx="${cx}" cy="${cy}" r="11" fill="var(--c3)"/><text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--bg)">+11</text>
-    <text x="${cx + 95 * Math.cos(-0.6) + 10}" y="${cy + 95 * Math.sin(-0.6) - 8}" font-size="13" fill="var(--text)">3s electron</text>
-    <text x="226" y="118" font-size="13" fill="var(--text)">feels about</text>
-    <text x="226" y="136" font-size="13" font-weight="700" fill="var(--text)">11 − 10 = +1</text>
-    <text x="${cx}" y="${cy + 78}" text-anchor="middle" font-size="12" fill="var(--text-muted)">10 core electrons</text>`;
-  svg.innerHTML = s;
+  const view = new View($('screen-svg'), { az: 0.2, el: 0.35, radius: 1.12, hint: false });
+  const shell = (r, token, op) => new THREE.Mesh(new THREE.SphereGeometry(r, 48, 24), mat(token, 'basic', { transparent: true, opacity: op, depthWrite: false }));
+  view.scene.add(shell(1, '--text-muted', 0.08), shell(0.6, '--c1', 0.16), shell(0.28, '--c1', 0.1));
+  const nucleus = new THREE.Mesh(geo.sphere, mat('--c3', 'standard', { roughness: 0.4 }));
+  nucleus.scale.setScalar(0.11);
+  view.scene.add(nucleus);
+  const e = (r, x, y, z, token) => { const m = new THREE.Mesh(geo.sphere, mat(token, 'standard', { roughness: 0.4 })); m.scale.setScalar(0.045); m.position.set(x * r, y * r, z * r); view.scene.add(m); return m; };
+  // 1s²: two electrons on the inner shell; 2s²2p⁶: eight on a cube around it; 3s¹: one far out
+  e(0.28, 0, 1, 0, '--c1'); e(0.28, 0, -1, 0, '--c1');
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) e(0.5 / Math.sqrt(3), sx, sy, sz, '--c1');
+  const val = e(1, 0.8, 0.35, 0.49, '--c0');
+  view.label('+11', { at: [0, 0, 0], cls: 'title' });
+  view.label('3s electron', { at: val.position.toArray(), cls: 'tick', anchor: 'l', dx: 10 });
+  view.label('10 core electrons', { at: [0, -0.62, 0], cls: 'tick', anchor: 't', dy: 4 });
+  const cap = document.createElement('div');
+  cap.className = 'v3d-caption top';
+  cap.innerHTML = 'the 3s electron feels about <strong>11 − 10 = +1</strong>';
+  view.wrap.append(cap);
 }
 
 /* ------------------------------------------------------------------ */
@@ -195,23 +198,32 @@ const PROPS = {
     b.addEventListener('click', () => { k = i; draw(); });
     $('ion-sets').appendChild(b);
   });
+  // the atoms and ions as spheres to scale (1 world unit = 100 pm)
+  const view = new View($('ion-svg'), { az: 0, el: 0.2, extent: [3.2, 1.2, 1], hint: true });
+  const group = new THREE.Group();
+  view.scene.add(group);
+  let labels = [];
   function draw() {
-    const set = SETS[k], svg = $('ion-svg');
+    const set = SETS[k];
     [...$('ion-sets').children].forEach((b, i) => b.classList.toggle('primary', i === k));
-    const scale = 0.42;   // px per pm: 206 pm → 87 px radius
-    const total = set.items.reduce((a, [, r]) => a + 2 * r * scale, 0);
-    const gap = Math.min(40, (640 - total) / (set.items.length + 1));
-    let x = (640 - total - gap * (set.items.length - 1)) / 2;
-    let s = '';
-    for (const [name, r, kind] of set.items) {
-      const R = r * scale, cx = x + R;
+    group.traverse(o => o.geometry?.dispose?.()); group.clear();
+    for (const L of labels) view.removeLabel(L);
+    labels = [];
+    const R = set.items.map(([, r]) => r / 100), gap = 0.35;
+    const total = R.reduce((a, r) => a + 2 * r, 0) + gap * (R.length - 1);
+    let x = -total / 2;
+    set.items.forEach(([name, r, kind], i) => {
       const col = kind === 'atom' ? '--cB' : kind === 'cation' ? '--c1' : '--c0';
-      s += `<circle cx="${cx}" cy="105" r="${R}" fill="color-mix(in srgb, var(${col}) 35%, transparent)" stroke="var(${col})" stroke-width="2"/>
-        <text x="${cx}" y="110" text-anchor="middle" font-size="16" font-weight="700" fill="var(--text)">${name}</text>
-        <text x="${cx}" y="212" text-anchor="middle" font-size="13" fill="var(--text-muted)">${r} pm</text>`;
-      x += 2 * R + gap;
-    }
-    svg.innerHTML = s;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(R[i], 48, 32), mat(col, 'standard', { roughness: 0.5, transparent: true, opacity: 0.85 }));
+      m.position.x = x + R[i];
+      group.add(m);
+      labels.push(view.label(name, { at: [m.position.x, 0, 0], cls: 'title' }));
+      labels.push(view.label(`${r} pm`, { at: [m.position.x, -R[i], 0], cls: 'tick', anchor: 't', dy: 6 }));
+      x += 2 * R[i] + gap;
+    });
+    view.opts.extent = [Math.max(2, total / 2 + 0.2), 1.25, 1];
+    view._needFit = true;
+    view.invalidate();
     $('ion-note').textContent = set.note;
   }
   draw();

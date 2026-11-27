@@ -1,6 +1,6 @@
-// Module 5: VSEPR geometries as a rotatable 3D model, and a "predict the shape" exercise.
+// Module 5: VSEPR geometries as a 3D model (turn and zoom; assets/scene3d.js), and a "predict the shape" exercise.
 
-import { cssColor } from '../assets/plot.js';
+import { THREE, View, geo, mat, zUp, tube, disposeTree } from '../assets/scene3d.js';
 import { MOLECULES, EDGEOM, molGeom, vsepr, formulaHTML } from './molecules.js';
 import { lewisSVG, chargeLabels } from './lewis.js';
 
@@ -24,8 +24,11 @@ const EXAMPLE = {
 };
 
 {
-  let nb = 4, nl = 0, az = 0.6, el = 0.35;
-  const cv = $('vs-canvas'), ctx = cv.getContext('2d');
+  let nb = 4, nl = 0;
+  const view = new View($('vs-canvas'), { az: 0.6 + Math.PI / 2, el: 0.35, radius: 1.45 });
+  const model = new THREE.Group();
+  view.scene.add(model);
+  view.label('A', { at: [0, 0, 0], cls: 'title' });
 
   function seg(root, values, get, set) {
     root.innerHTML = '';
@@ -47,56 +50,36 @@ const EXAMPLE = {
     return pos.map((p, i) => ({ p: norm(p), lp: lpIdx.has(i) }));
   }
 
+  // central atom A, bonded atoms with sticks, lone pairs as see-through lobes with their two electrons
   function draw() {
-    const w = cv.clientWidth, H = cv.clientHeight; if (!w) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, H);
-    const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
-    const u = [-sa, ca, 0], v = [-se * ca, -se * sa, ce], dv = [ce * ca, ce * sa, se];
-    const S = Math.min(w, H) * 0.34, cx = w / 2, cy = H / 2;
-    const proj = p => ({ x: cx + S * (p[0] * u[0] + p[1] * u[1] + p[2] * u[2]), y: cy - S * (p[0] * v[0] + p[1] * v[1] + p[2] * v[2]), z: p[0] * dv[0] + p[1] * dv[1] + p[2] * dv[2] });
-    const items = domains().map(d => ({ ...d, q: proj(d.p) }));
-    const centre = { x: cx, y: cy, z: 0 };
-    const text = cssColor('--text'), cA = cssColor('--c1'), cC = cssColor('--c2'), cL = cssColor('--c3');
-    // draw back to front; the central atom sits at z = 0
-    const order = [...items].sort((a, b) => a.q.z - b.q.z);
-    const drawCentre = () => {
-      const g = ctx.createRadialGradient(cx - 6, cy - 6, 2, cx, cy, 22);
-      g.addColorStop(0, '#fff'); g.addColorStop(0.35, cC); g.addColorStop(1, cC);
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 20, 0, 7); ctx.fill();
-      ctx.fillStyle = cssColor('--bg'); ctx.font = `700 13px ${getComputedStyle(document.body).fontFamily}`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('A', cx, cy + 1);
-    };
-    let centreDone = false;
-    for (const it of order) {
-      if (!centreDone && it.q.z > 0) { drawCentre(); centreDone = true; }
-      const depth = 0.75 + 0.25 * it.q.z;
-      if (it.lp) {
-        // lone pair: a translucent lobe with two dots
-        const px = cx + (it.q.x - cx) * 0.62, py = cy + (it.q.y - cy) * 0.62;
-        const ang = Math.atan2(it.q.y - cy, it.q.x - cx);
-        const len = Math.hypot(it.q.x - cx, it.q.y - cy) * 0.62;
-        ctx.save(); ctx.translate((cx + px) / 2 + (px - cx) * 0.25, (cy + py) / 2 + (py - cy) * 0.25); ctx.rotate(ang);
-        ctx.globalAlpha = 0.28 + 0.15 * depth; ctx.fillStyle = cL;
-        ctx.beginPath(); ctx.ellipse(0, 0, Math.max(14, len * 0.55), 15 * depth, 0, 0, 7); ctx.fill();
-        ctx.globalAlpha = 1; ctx.fillStyle = text;
-        ctx.beginPath(); ctx.arc(len * 0.15, -4, 2.6, 0, 7); ctx.arc(len * 0.15, 4, 2.6, 0, 7); ctx.fill();
-        ctx.restore();
+    disposeTree(model); model.clear();
+    const centre = new THREE.Mesh(geo.sphere, mat('--c2', 'standard', { roughness: 0.4 }));
+    centre.scale.setScalar(0.24);
+    model.add(centre);
+    for (const d of domains()) {
+      const v = zUp(d.p);
+      if (d.lp) {
+        const lobe = new THREE.Mesh(geo.sphere, mat('--c3', 'lambert', { transparent: true, opacity: 0.6, depthWrite: false }));
+        lobe.scale.set(0.2, 0.36, 0.2);
+        lobe.position.copy(v).multiplyScalar(0.5);
+        lobe.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v);
+        model.add(lobe);
+        const side = new THREE.Vector3().crossVectors(v, Math.abs(v.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)).normalize().multiplyScalar(0.06);
+        for (const sg of [-1, 1]) {
+          const e = new THREE.Mesh(geo.sphere, mat('--text', 'basic'));
+          e.scale.setScalar(0.035);
+          e.position.copy(v).multiplyScalar(0.62).addScaledVector(side, sg);
+          model.add(e);
+        }
       } else {
-        ctx.strokeStyle = text; ctx.lineWidth = 5 * depth; ctx.lineCap = 'round';
-        ctx.globalAlpha = 0.85;
-        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(it.q.x, it.q.y); ctx.stroke();
-        ctx.globalAlpha = 1;
-        const r = 15 * depth;
-        const g = ctx.createRadialGradient(it.q.x - r * 0.3, it.q.y - r * 0.3, 1, it.q.x, it.q.y, r);
-        g.addColorStop(0, '#fff'); g.addColorStop(0.3, cA); g.addColorStop(1, cA);
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(it.q.x, it.q.y, r, 0, 7); ctx.fill();
+        model.add(tube([new THREE.Vector3(), v], 0.045, mat('--text-muted', 'standard', { roughness: 0.5 })));
+        const atom = new THREE.Mesh(geo.sphere, mat('--c1', 'standard', { roughness: 0.4 }));
+        atom.scale.setScalar(0.17);
+        atom.position.copy(v);
+        model.add(atom);
       }
     }
-    if (!centreDone) drawCentre();
-    ctx.fillStyle = cssColor('--text-muted'); ctx.font = `12px ${getComputedStyle(document.body).fontFamily}`;
-    ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; ctx.fillText('drag to turn', w - 8, H - 6);
+    view.invalidate();
   }
 
   function update() {
@@ -119,18 +102,6 @@ const EXAMPLE = {
     $('vs-note').innerHTML = note;
     draw();
   }
-  let drag = null;
-  cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, az, el, touch: e.pointerType === 'touch' }; cv.setPointerCapture?.(e.pointerId); });
-  cv.addEventListener('pointermove', e => {
-    if (!drag) return;
-    az = drag.az - (e.clientX - drag.x) * 0.01;
-    if (!drag.touch) el = Math.max(-1.5, Math.min(1.5, drag.el + (e.clientY - drag.y) * 0.01));
-    draw();
-  });
-  const end = () => { drag = null; };
-  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
-  new ResizeObserver(draw).observe(cv);
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', draw);
   update();
 }
 

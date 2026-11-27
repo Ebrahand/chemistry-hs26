@@ -2,9 +2,10 @@
 
 import { Plot } from '../assets/plot.js';
 import { sig } from '../assets/format.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme } from '../assets/scene3d.js';
 
 const $ = id => document.getElementById(id);
-const cv = $('dy-box'), ctx = cv.getContext('2d');
+const cv = $('dy-box');
 const kfIn = $('dy-kf'), krIn = $('dy-kr'), catIn = $('dy-cat');
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const plot = new Plot($('dy-plot'));
@@ -12,10 +13,12 @@ const plot = new Plot($('dy-plot'));
 const AR = 1.6, N0 = 200, WINDOW = 60, SAMPLE = 0.25, RATE_WIN = 3;   // s
 const CAT = 5;
 let M = [], t = 0, hist = [], events = [], view = 'n', nextSample = 0;
-let running = !window.matchMedia('(prefers-reduced-motion: reduce)').matches, visible = true, last = 0;
+let running = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DEPTH = 0.8;
 
-const mol = isB => ({ B: isB, x: 0.02 + Math.random() * (AR - 0.04), y: 0.02 + Math.random() * 0.96,
-  a: Math.random() * 2 * Math.PI, flash: 0 });
+const mol = isB => ({ B: isB, x: 0.02 + Math.random() * (AR - 0.04), y: 0.02 + Math.random() * 0.96, z: 0.02 + Math.random() * (DEPTH - 0.04),
+  d: new THREE.Vector3().randomDirection(), flash: 0, q: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, 0)) });
+const wiggle = new THREE.Vector3();
 function start(isB) { M = Array.from({ length: N0 }, () => mol(isB)); t = 0; hist = []; events = []; nextSample = 0; sample(); }
 const counts = () => { const nB = M.filter(m => m.B).length; return [M.length - nB, nB]; };
 const factor = () => (catIn.checked ? CAT : 1);
@@ -33,10 +36,12 @@ function sample() {
 function step(dt) {
   const kf = +kfIn.value * factor(), kr = +krIn.value * factor();
   for (const m of M) {
-    m.a += (Math.random() - 0.5) * 3 * dt;
-    m.x += Math.cos(m.a) * 0.12 * dt; m.y += Math.sin(m.a) * 0.12 * dt;
-    if (m.x < 0.015 || m.x > AR - 0.015) { m.a = Math.PI - m.a; m.x = Math.min(AR - 0.015, Math.max(0.015, m.x)); }
-    if (m.y < 0.015 || m.y > 0.985) { m.a = -m.a; m.y = Math.min(0.985, Math.max(0.015, m.y)); }
+    // a random walk in 3D: the direction turns a little every step
+    m.d.add(wiggle.randomDirection().multiplyScalar(2.1 * Math.sqrt(dt))).normalize();
+    m.x += m.d.x * 0.12 * dt; m.y += m.d.y * 0.12 * dt; m.z += m.d.z * 0.12 * dt;
+    if (m.x < 0.015 || m.x > AR - 0.015) { m.d.x = -m.d.x; m.x = Math.min(AR - 0.015, Math.max(0.015, m.x)); }
+    if (m.y < 0.015 || m.y > 0.985) { m.d.y = -m.d.y; m.y = Math.min(0.985, Math.max(0.015, m.y)); }
+    if (m.z < 0.015 || m.z > DEPTH - 0.015) { m.d.z = -m.d.z; m.z = Math.min(DEPTH - 0.015, Math.max(0.015, m.z)); }
     if (Math.random() < (m.B ? kr : kf) * dt) { events.push({ t, f: !m.B }); m.B = !m.B; m.flash = 0.4; }
     m.flash = Math.max(0, m.flash - dt);
   }
@@ -45,20 +50,24 @@ function step(dt) {
   if (t >= nextSample) { sample(); nextSample = t + SAMPLE; }
 }
 
+// the box in 3D: A as balls, B as cubes (so colour is not the only cue); a flash where one has just turned over
+const v3 = new View(cv, { az: -0.4, el: 0.3, extent: [AR / 2 + 0.05, 0.55, DEPTH / 2] });
+glassBox(v3, [AR, 1, DEPTH]);
+const swA = new Swarm(v3, 400, { geometry: geo.sphereLo }), swB = new Swarm(v3, 400, { geometry: geo.cube });
+const swF = new Swarm(v3, 400, { material: mat('--good', 'basic', { transparent: true, opacity: 0.3, depthWrite: false }) });
+const WHITE = new THREE.Color(1, 1, 1);
+let cA = col('--c0'), cB = col('--c1');
+onTheme(() => { cA = col('--c0'); cB = col('--c1'); draw(); });
 function draw() {
-  const w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
-  if (!w) return;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  const cA = css('--c0'), cB = css('--c1'), r = Math.max(2.5, w / 150);
+  const r = 0.014;
+  swA.begin(); swB.begin(); swF.begin();
   for (const m of M) {
-    const px = m.x / AR * w, py = m.y * h;
-    if (m.flash > 0) { ctx.beginPath(); ctx.arc(px, py, r * 2.4, 0, 2 * Math.PI); ctx.fillStyle = css('--good-soft'); ctx.fill(); }
-    ctx.fillStyle = m.B ? cB : cA;
-    if (m.B) { ctx.fillRect(px - r, py - r, 2 * r, 2 * r); }   // B: squares, so colour is not the only cue
-    else { ctx.beginPath(); ctx.arc(px, py, r, 0, 2 * Math.PI); ctx.fill(); }
+    const x = m.x - AR / 2, y = m.y - 0.5, z = m.z - DEPTH / 2;
+    if (m.flash > 0) swF.put(x, y, z, r * 3, WHITE);
+    if (m.B) swB.put(x, y, z, r * 1.7, cB, m.q); else swA.put(x, y, z, r, cA);
   }
+  swA.end(); swB.end(); swF.end();
+  v3.invalidate();
 }
 
 function drawPlot() {
@@ -107,11 +116,8 @@ function ui(force) {
       : `Q &gt; K: there is too much B. The reverse rate wins, and B turns back into A until [B]/[A] = ${sig(K, 3)}.`;
 }
 
-function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000 || 0); last = now;
-  if (visible) { if (running) step(dt); draw(); ui(); }
-  requestAnimationFrame(loop);
-}
+// runs in the view's frame loop, so it pauses while the box is off screen
+const loop = dt => { if (running) step(Math.min(0.05, dt)); draw(); ui(); return running; };
 
 kfIn.addEventListener('input', () => ui(true));
 krIn.addEventListener('input', () => ui(true));
@@ -129,10 +135,9 @@ $('dy-view').addEventListener('click', e => {
   for (const x of $('dy-view').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
   ui(true);
 });
-new IntersectionObserver(es => { visible = es[0].isIntersecting; }).observe(cv);
 start(false);
 ui(true);
 draw();
-requestAnimationFrame(loop);
+v3.animate(loop);
 // a page that starts paused (reduced motion) still needs a way to run: the start buttons run it
-for (const id of ['dy-allA', 'dy-allB']) $(id).addEventListener('click', () => { running = true; });
+for (const id of ['dy-allA', 'dy-allB']) $(id).addEventListener('click', () => { running = true; v3.animate(loop); });

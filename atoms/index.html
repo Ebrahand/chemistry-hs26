@@ -70,10 +70,10 @@
         <strong>heterogeneous</strong> (milk, sand in water, granite). Pure water is a pure substance.</p>
 
       <h3>Sort the particle pictures</h3>
-      <p>Each circle is an atom, each colour an element. Atoms that touch are bonded into a molecule.</p>
+      <p>Each ball is an atom, each colour an element. Atoms that touch are bonded into a molecule. Turn the box to look inside.</p>
       <div class="lab" id="cls-lab">
         <div class="lab-grid">
-          <div><div class="pic-box" id="cls-pic" role="img" aria-label="Particle picture of a sample of matter"></div></div>
+          <div><canvas class="pic-box" id="cls-pic" role="img" aria-label="Particle picture of a sample of matter in a 3D box"></canvas></div>
           <div>
             <p style="margin:0 0 8px"><strong>What is in the box?</strong></p>
             <div class="answer-btns" id="cls-btns"></div>
@@ -219,7 +219,9 @@
             <div class="table-wrap" style="margin:0"><table class="data-table"><tbody id="ba-readout"></tbody></table></div>
           </div>
           <div>
-            <div id="ba-diagram" class="dh-diagram" role="img" aria-label="The atom: nucleus and electron cloud, not to scale"></div>
+            <canvas id="ba-diagram" class="sim-box wide" role="img" aria-label="The atom in 3D: nucleus of protons and neutrons, and the electron cloud, not to scale"></canvas>
+            <div class="legend"><span style="color:var(--c0)">● proton</span><span>● neutron</span><span style="color:var(--c1)">● electron</span>
+              <span>Not to scale: the real nucleus is 10 000× smaller than the cloud.</span></div>
             <div class="callout" id="ba-note" aria-live="polite"></div>
           </div>
         </div>
@@ -479,7 +481,7 @@
             </div>
           </div>
           <div>
-            <div id="lr-diagram" class="dh-diagram" role="img" aria-label="Molecules before and after the reaction"></div>
+            <canvas id="lr-diagram" class="sim-box wide" role="img" aria-label="Molecules before and after the reaction, in 3D"></canvas>
             <div class="callout" id="lr-note" aria-live="polite"></div>
           </div>
         </div>

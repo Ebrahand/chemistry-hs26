@@ -2,6 +2,7 @@
 
 import { byZ } from '../assets/elements.js';
 import { AW } from '../assets/formula.js';
+import { THREE, View, Swarm, geo, col, mat, onTheme } from '../assets/scene3d.js';
 
 const $ = id => document.getElementById(id);
 
@@ -21,6 +22,41 @@ function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let
 
 const pIn = $('ba-p'), nIn = $('ba-n'), eIn = $('ba-e');
 
+// ---------- the atom in 3D: nucleus of protons and neutrons, electrons in a cloud (not to scale) ----------
+const atomView = new View($('ba-diagram'), { az: 0.4, el: 0.3, radius: 1.08 });
+// the cloud: nested see-through shells, denser towards the middle
+for (const r of [1, 0.8, 0.6, 0.4]) atomView.scene.add(new THREE.Mesh(new THREE.SphereGeometry(r, 48, 32), mat('--c1', 'basic', { transparent: true, opacity: 0.1, depthWrite: false })));
+const nucleus = new Swarm(atomView, 80, { geometry: geo.sphere });
+const electrons = new Swarm(atomView, 40, { geometry: geo.sphereLo });
+let cP = col('--c0'), cN = col('--cB'), cE = col('--c1');
+onTheme(() => { cP = col('--c0'); cN = col('--cB'); cE = col('--c1'); renderAtom(); });
+const GOLD = Math.PI * (3 - Math.sqrt(5));
+// i-th of n points spread evenly over a unit sphere (Fibonacci sphere)
+const fib = (i, n) => { const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), t = i * GOLD; return [r * Math.cos(t), y, r * Math.sin(t)]; };
+
+function drawAtom(Z, N, E) {
+  // nucleus: protons and neutrons in a fixed random order, packed outwards from the centre
+  const order = [...Array(Z).fill('p'), ...Array(N).fill('n')];
+  const r2 = rng((Z + N) * 31 + 3);
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r2() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  const rn = 0.045;
+  nucleus.begin();
+  order.forEach((t, i) => {
+    const rad = i ? rn * 1.55 * Math.cbrt(i) : 0, [x, y, z] = fib(i, order.length);
+    nucleus.put(x * rad, y * rad, z * rad, rn, t === 'p' ? cP : cN);
+  });
+  nucleus.end();
+  // electrons spread through the cloud
+  const r = rng(Z * 101 + 7);
+  electrons.begin();
+  for (let i = 0; i < E; i++) {
+    const [x, y, z] = fib(i, Math.max(E, 1)), rad = 0.35 + 0.55 * Math.sqrt((i + 0.5) / Math.max(E, 1)) + (r() - 0.5) * 0.1;
+    electrons.put(x * rad, y * rad, z * rad, 0.034, cE);
+  }
+  electrons.end();
+  atomView.invalidate();
+}
+
 function nuclide(Z, A, q, sym) {
   return `<span style="display:inline-flex;align-items:center;font-size:30px;line-height:1">` +
     `<span style="display:inline-flex;flex-direction:column;align-items:flex-end;font-size:15px;line-height:1.15;margin-right:2px"><span>${A}</span><span>${Z}</span></span>` +
@@ -32,31 +68,7 @@ function renderAtom() {
   const A = Z + N, q = Z - E, el = byZ(Z);
   $('ba-p-out').textContent = Z; $('ba-n-out').textContent = N; $('ba-e-out').textContent = E;
 
-  // drawing
-  const W = 360, H = 250, cx = 150, cy = 125, Rc = 105;
-  let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
-  s += `<defs><radialGradient id="ba-cloud"><stop offset="0" stop-color="var(--c1)" stop-opacity=".28"/><stop offset="1" stop-color="var(--c1)" stop-opacity="0"/></radialGradient></defs>`;
-  s += `<circle cx="${cx}" cy="${cy}" r="${Rc}" fill="url(#ba-cloud)"/>`;
-  const r = rng(Z * 101 + 7);
-  for (let i = 0; i < E; i++) {
-    const ang = i * 2.39996 + r() * 0.6, rad = 26 + Math.sqrt((i + 0.5) / Math.max(E, 1)) * (Rc - 34) + (r() - 0.5) * 14;
-    s += `<circle cx="${(cx + rad * Math.cos(ang)).toFixed(1)}" cy="${(cy + rad * Math.sin(ang)).toFixed(1)}" r="3.4" fill="var(--c1)"/>`;
-  }
-  // nucleus: protons and neutrons packed on a sunflower spiral, mixed in a fixed random order
-  const order = [...Array(Z).fill('p'), ...Array(N).fill('n')];
-  const r2 = rng(A * 31 + 3);
-  for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r2() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-  const rn = 3.6;
-  order.forEach((t, i) => {
-    const rad = rn * 1.05 * Math.sqrt(i), ang = i * 2.39996;
-    s += `<circle cx="${(cx + rad * Math.cos(ang)).toFixed(1)}" cy="${(cy + rad * Math.sin(ang)).toFixed(1)}" r="${rn}" fill="var(${t === 'p' ? '--c0' : '--cB'})" stroke="var(--bg)" stroke-width=".6"/>`;
-  });
-  s += `<text x="${W - 4}" y="22" text-anchor="end" font-size="12" fill="var(--c0)">● proton</text>`;
-  s += `<text x="${W - 4}" y="40" text-anchor="end" font-size="12" fill="var(--text-muted)">● neutron</text>`;
-  s += `<text x="${W - 4}" y="58" text-anchor="end" font-size="12" fill="var(--c1)">● electron</text>`;
-  s += `<text x="${W - 4}" y="${H - 26}" text-anchor="end" font-size="11" fill="var(--text-muted)">Not to scale: the real nucleus</text>`;
-  s += `<text x="${W - 4}" y="${H - 12}" text-anchor="end" font-size="11" fill="var(--text-muted)">is 10 000× smaller than the cloud</text>`;
-  $('ba-diagram').innerHTML = s + '</svg>';
+  drawAtom(Z, N, E);
 
   // readout
   const stable = STABLE[Z]?.includes(A);

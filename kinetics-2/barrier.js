@@ -1,8 +1,12 @@
 // Module 2: potential-energy surface of A + BC → AB + C in 3D (Ea, ΔE, Ea(reverse) marked on it), and the molecules of a
-// gas as a 3D cloud in velocity space with the sphere ½Mu² = Ea, at two temperatures. Both views rotate with the mouse.
+// gas as a 3D cloud in velocity space with the sphere ½Mu² = Ea, at two temperatures. All views turn and zoom
+// (mouse, trackpad or fingers; assets/scene3d.js).
 
 import { sig, sci } from '../assets/format.js';
-import { View3D, rgb, css, mix, ball, arrow, text, dashed, ease, heightRamp, rampColor, surfaceItems } from './view3d.js';
+import { THREE, View, Swarm, geo, col, mat, onTheme, zUp, rampColor, gridSurface, tube, dimArrow, dashes, onTop, linkViews, disposeTree } from '../assets/scene3d.js';
+
+// smooth step with zero slope at both ends
+const ease = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
 const $ = id => document.getElementById(id);
 const R = 8.314;
@@ -55,75 +59,83 @@ const ZS = 1.5 / 300;                                     // world height per kJ
 const W = u => (u - 0.5) * 2.2;                            // u, v → world x, y
 const Z = E => E * ZS - 0.35;
 
-function drawPES(view) {
-  const { ctx, w, h } = view.frame();
-  if (!w) return;
-  const vp = { cx: w / 2, cy: h * (w < 420 ? 0.6 : 0.53), S: Math.min(w / 2.85, h / 2.35), D: 6 };
-  const Zg = NEAR.map(row => row.map(n => Z(energy(n))));
-  const Elo = Math.min(0, dE), Ehi = plateau(), ramp = heightRamp();
-  const items = surfaceItems(view, vp, { nx: N, ny: N, X: GU.map(W), Y: GU.map(W), Z: Zg },
-    (i, j) => { const E = (Zg[i][j] + Zg[i + 1][j + 1]) / 2 / ZS + 0.35 / ZS; return rampColor(ramp, (E - Elo + 10) / (Ehi - Elo + 10)); });
-  // minimum-energy path on the surface, split into short pieces so that ridges can hide it
-  const path = VALLEY.filter((_, i) => i % 2 === 0).map(p => view.project([W(p.u), W(p.v), Z(Vs(p.s)) + 0.012], vp));
-  const ink = rgb('--text');
-  for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1], b = path[i];
-    items.push({ d: (a[2] + b[2]) / 2 + 0.02, fn: c => { c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.strokeStyle = css(ink, 0.85); c.lineWidth = 2.2; c.setLineDash([]); c.stroke(); } });
-  }
-  // the molecule as a ball on the path
-  const s = +sIn.value / 100, q = valleyAt(s), Eb = Vs(s);
-  const bp = view.project([W(q.u), W(q.v), Z(Eb) + 0.065], vp);
-  items.push({ d: bp[2] + 0.05, fn: c => ball(c, bp[0], bp[1], 0.065 * bp[3], rgb('--c3')) });
-  view.paint(items);
+// ---------- 3D scene (built with z up, turned into three.js coordinates by zUp) ----------
+const pesView = new View($('pr-diagram'), { az: 0.8 + Math.PI / 2, el: 0.68, extent: [1.25, 0.75, 0.9] });
+const surf = new THREE.Group(), mol = new THREE.Group();
+pesView.scene.add(surf, mol);
+const caption = document.createElement('div');
+caption.className = 'v3d-caption';
+pesView.wrap.append(caption);
+const L = {};   // labels
+for (const [k, t, c] of [['ts', 'transition state ‡', 'title'], ['rea', 'A + B–C', 'tick'], ['pro', 'A–B + C', 'tick'],
+  ['apart', 'A + B + C (all apart)', 'tick'], ['ea', 'Eₐ', 'title'], ['er', 'Eₐ(rev)', 'title'], ['de', 'ΔE', 'title'],
+  ['ax1', 'A–B distance →', 'tick'], ['ax2', 'B–C distance →', 'tick']]) L[k] = pesView.label(t, { cls: c });
+L.ea.el.style.color = 'var(--c0)'; L.er.el.style.color = 'var(--c1)';
+const P3 = (u, v, E) => zUp([W(u), W(v), Z(E)]);
 
-  // annotations on top: energy levels and arrows at the transition state
+// surface, path, energy arrows: rebuilt when Ea or ΔE change
+function buildPES() {
+  disposeTree(surf); surf.clear();
+  const Elo = Math.min(0, dE), Ehi = plateau();
+  const E = NEAR.map(row => row.map(energy));
+  surf.add(gridSurface({ nx: N, ny: N, at: (i, j) => P3(GU[i], GU[j], E[i][j]), color: (i, j) => rampColor((E[i][j] - Elo + 10) / (Ehi - Elo + 10)) }));
+  // minimum-energy path, just above the surface
+  surf.add(tube(VALLEY.map(p => P3(p.u, p.v, Vs(p.s)).add(new THREE.Vector3(0, 0.012, 0))), 0.009, mat('--text', 'basic')));
   const sad = valleyAt(0.5), rea = valleyAt(0.03), pro = valleyAt(0.86);
-  const at = (p, E) => view.project([W(p.u), W(p.v), Z(E)], vp);
-  const S0 = at(sad, 0), Sa = at(sad, Ea), Sd = at(sad, dE), R0 = at(rea, 0), P0 = at(pro, 0), Pd = at(pro, dE);
-  const muted = rgb('--text-muted');
-  dashed(ctx, [[R0[0], R0[1]], [S0[0], S0[1]], [P0[0], P0[1]]], muted, 1.3);
-  if (Math.abs(dE) > 2) dashed(ctx, [[Pd[0], Pd[1]], [Sd[0], Sd[1]]], muted, 1.3);
-  arrow(ctx, S0[0] - 12, S0[1], Sa[1], rgb('--c0'), 'Eₐ', 'left');
-  arrow(ctx, Sd[0] + 12, Sd[1], Sa[1], rgb('--c1'), 'Eₐ(rev)');
-  arrow(ctx, P0[0], P0[1], Pd[1], ink, 'ΔE', P0[0] < w / 2 ? 'left' : 'right');
-  text(ctx, 'transition state ‡', Sa[0], Sa[1] - 14, '--text', { bold: true });
-  const Rl = at(valleyAt(0.0), 0), Pl = at(valleyAt(1), dE), Ap = view.project([W(0.88), W(0.88), Z(plateau())], vp);
-  text(ctx, 'A + B–C', Rl[0], Rl[1] + 20, '--text-muted');
-  text(ctx, 'A–B + C', Pl[0], Pl[1] + 20, '--text-muted');
-  text(ctx, 'A + B + C (all apart)', Ap[0], Ap[1] - 8, '--text-muted');
-  // axes along the two back edges of the surface (where the other distance is very short)
-  const tz = Z(plateau()) + 0.03, o = view.project([W(0), W(0), tz], vp), xu = view.project([W(1), W(0), tz], vp), yv = view.project([W(0), W(1), tz], vp);
-  ctx.strokeStyle = cssAxis(); ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(xu[0], xu[1]); ctx.moveTo(o[0], o[1]); ctx.lineTo(yv[0], yv[1]); ctx.stroke();
-  for (const [e, lab] of [[xu, 'A–B distance'], [yv, 'B–C distance']]) {
-    const dx = e[0] - o[0], dy = e[1] - o[1], l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
-    ctx.fillStyle = cssAxis(); ctx.beginPath();
-    ctx.moveTo(e[0], e[1]); ctx.lineTo(e[0] - 9 * ux - 4 * uy, e[1] - 9 * uy + 4 * ux); ctx.lineTo(e[0] - 9 * ux + 4 * uy, e[1] - 9 * uy - 4 * ux); ctx.fill();
-    text(ctx, lab, o[0] + dx * 0.78, o[1] + dy * 0.78 - 9, '--text-muted', { size: 12 });
-  }
-
-  // inset: the three atoms at the ball's position
-  molecule(ctx, q.u, q.v, Eb, s);
+  const muted = mat('--text-muted', 'basic');
+  const dash = (pts, m) => { for (const d of dashes(pts, 0.04, 0.03)) surf.add(onTop(tube(d, 0.004, m))); };
+  dash([P3(rea.u, rea.v, 0), P3(sad.u, sad.v, 0), P3(pro.u, pro.v, 0)], muted);
+  if (Math.abs(dE) > 2) dash([P3(pro.u, pro.v, dE), P3(sad.u, sad.v, dE)], muted);
+  // arrows beside the pass: Ea up from the reactant level, Ea(rev) up from the product level; ΔE at the products
+  const side = new THREE.Vector3(0.15, 0, 0.15);
+  const S0 = P3(sad.u, sad.v, 0), Sa = P3(sad.u, sad.v, Ea), Sd = P3(sad.u, sad.v, dE);
+  surf.add(onTop(dimArrow(S0.clone().sub(side), Sa.clone().sub(side), 0.008, mat('--c0', 'lambert'))));
+  surf.add(onTop(dimArrow(Sd.clone().add(side), Sa.clone().add(side), 0.008, mat('--c1', 'lambert'))));
+  const P0 = P3(pro.u, pro.v, 0), Pd = P3(pro.u, pro.v, dE);
+  surf.add(onTop(dimArrow(P0, Pd, 0.008, mat('--text', 'lambert'))));
+  const mid = (a, b) => a.clone().add(b).multiplyScalar(0.5);
+  // labels outside the pair of arrows (in the starting view −side is to the right on screen)
+  L.ea.pos.copy(mid(S0, Sa).sub(side)); L.ea.anchor = 'l'; L.ea.dx = 8;
+  L.er.pos.copy(mid(Sd, Sa).add(side)); L.er.anchor = 'r'; L.er.dx = -8;
+  L.de.pos.copy(mid(P0, Pd)); L.de.dx = 16; L.de.show = Math.abs(dE) > 4;
+  L.ts.pos.copy(Sa); L.ts.anchor = 'b'; L.ts.dy = -12;
+  L.rea.pos.copy(P3(valleyAt(0).u, valleyAt(0).v, 0)); L.rea.dy = 18;
+  L.pro.pos.copy(P3(valleyAt(1).u, valleyAt(1).v, dE)); L.pro.dy = 18;
+  L.apart.pos.copy(P3(0.88, 0.88, plateau())); L.apart.dy = -12;
+  // the two distance axes along the back edges (where the other distance is very short)
+  const tz = plateau() + 6, o = P3(0, 0, tz), x1 = P3(1, 0, tz), y1 = P3(0, 1, tz);
+  surf.add(tube([o, x1], 0.004, mat('--plot-axis', 'basic')), tube([o, y1], 0.004, mat('--plot-axis', 'basic')));
+  L.ax1.pos.copy(o.clone().lerp(x1, 0.75)); L.ax1.dy = -10;
+  L.ax2.pos.copy(o.clone().lerp(y1, 0.75)); L.ax2.dy = -10;
+  placeMolecule();
 }
-const cssAxis = () => css(rgb('--plot-axis'));
 
-function molecule(ctx, u, v, E, s) {
-  const x0 = 16, y0 = 26, k = 120;              // pixels per unit distance
-  const xa = x0 + 9, xb = xa + u * k * 0.55 + 14, xc = xb + v * k * 0.55 + 14, y = y0 + 12;
+// the three atoms themselves ride along the path: A–B and B–C distances are the two coordinates of the surface
+const atomA = new THREE.Mesh(geo.sphere, mat('--c0', 'standard', { roughness: 0.4 }));
+const atomB = new THREE.Mesh(geo.sphere, mat('--c1', 'standard', { roughness: 0.4 }));
+const atomC = new THREE.Mesh(geo.sphere, mat('--cB', 'standard', { roughness: 0.4 }));
+atomA.scale.setScalar(0.045); atomB.scale.setScalar(0.05); atomC.scale.setScalar(0.05);
+const bonds = new THREE.Group();
+mol.add(atomA, atomB, atomC, bonds);
+function placeMolecule() {
+  const s = +sIn.value / 100, q = valleyAt(s), Eb = Vs(s);
+  const base = P3(q.u, q.v, Eb).add(new THREE.Vector3(0, 0.11, 0));
+  const k = 0.55, dir = new THREE.Vector3(1, 0, -1).normalize();   // the molecule lies along the surface diagonal
+  atomB.position.copy(base);
+  atomA.position.copy(base).addScaledVector(dir, -(q.u * k + 0.05));
+  atomC.position.copy(base).addScaledVector(dir, q.v * k + 0.05);
+  disposeTree(bonds); bonds.clear();
   const bond = r => (r < r0 * 1.3 ? 'full' : r < r0 * 2.2 ? 'part' : null);
-  const lineCol = rgb('--text-muted');
-  for (const [p, q, b] of [[xa, xb, bond(u)], [xb, xc, bond(v)]]) {
-    if (!b) continue;
-    if (b === 'full') { ctx.strokeStyle = css(lineCol); ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(p, y); ctx.lineTo(q, y); ctx.stroke(); }
-    else dashed(ctx, [[p, y], [q, y]], lineCol, 2, [3, 3]);
+  for (const [a, b, r] of [[atomA, atomB, q.u], [atomB, atomC, q.v]]) {
+    const kind = bond(r);
+    if (kind === 'full') bonds.add(tube([a.position, b.position], 0.012, mat('--text-muted', 'lambert')));
+    else if (kind === 'part') for (const d of dashes([a.position, b.position], 0.02, 0.015)) bonds.add(tube(d, 0.008, mat('--text-muted', 'lambert')));
   }
-  ball(ctx, xa, y, 8, rgb('--c0')); ball(ctx, xb, y, 9, rgb('--c1')); ball(ctx, xc, y, 9, rgb('--cB'));
-  text(ctx, 'A', xa, y + 24, '--text-muted', { size: 12 }); text(ctx, 'B', xb, y + 24, '--text-muted', { size: 12 }); text(ctx, 'C', xc, y + 24, '--text-muted', { size: 12 });
   const what = s < 0.25 ? 'reactants' : s > 0.75 ? 'products' : Math.abs(s - 0.5) < 0.06 ? 'transition state: bonds half broken, half formed' : s < 0.5 ? 'B–C stretching, A–B forming' : 'A–B forming, B–C breaking';
-  text(ctx, `${what} · E = ${sgn(Math.round(E))} kJ/mol`, x0, y0 - 6, '--text', { align: 'left', size: 12 });
+  caption.innerHTML = `<span style="color:var(--c0)">●</span> A <span style="color:var(--c1)">●</span> B <span style="color:var(--cB)">●</span> C · ${what} · E = ${sgn(Math.round(Eb))} kJ/mol`;
+  pesView.invalidate();
 }
-
-const pesView = new View3D($('pr-diagram'), drawPES, { az: 0.8, el: 0.68, minEl: 0.1 });
+onTheme(buildPES);
 
 function renderProfile(changed) {
   Ea = +eaIn.value; dE = +deIn.value;
@@ -148,11 +160,11 @@ function renderProfile(changed) {
     : dE > 0
       ? `Endothermic: the product valley lies higher, so the reverse reaction has the smaller climb (${Er} kJ/mol) and is the faster one.`
       : 'With ΔE = 0 both valleys lie at the same height: both directions climb the same pass and run equally fast.';
-  pesView.redraw();
+  buildPES();
 }
 eaIn.addEventListener('input', () => renderProfile('Ea'));
 deIn.addEventListener('input', () => renderProfile('dE'));
-sIn.addEventListener('input', () => { $('pr-s-out').textContent = `${sIn.value} %`; pesView.redraw(); });
+sIn.addEventListener('input', () => { $('pr-s-out').textContent = `${sIn.value} %`; placeMolecule(); });
 let anim = null;
 $('pr-go').addEventListener('click', () => {
   if (anim) return;
@@ -160,7 +172,7 @@ $('pr-go').addEventListener('click', () => {
   const tick = t => {
     const f = Math.min(1, (t - t0) / dur);
     sIn.value = Math.round(from + (100 - from) * f);
-    $('pr-s-out').textContent = `${sIn.value} %`; drawPES(pesView);
+    $('pr-s-out').textContent = `${sIn.value} %`; placeMolecule();
     anim = f < 1 ? requestAnimationFrame(tick) : null;
   };
   anim = requestAnimationFrame(tick);
@@ -187,63 +199,53 @@ function erfc(x) {
 const tail = x => erfc(Math.sqrt(x)) + 2 * Math.sqrt(x / Math.PI) * Math.exp(-x);
 
 let T1 = +t1In.value, T2 = +t2In.value, EaC = +mbEa.value;
-function drawCloud(view) {
-  const { ctx, w, h } = view.frame();
-  if (!w) return;
-  const side = w >= 460;                                     // two panels side by side, or one above the other
-  const want = side ? '16 / 10' : '4 / 5';
-  if (view.cv.style.aspectRatio !== want) { view.cv.style.aspectRatio = want; view.redraw(); return; }
-  const pw = side ? w / 2 : w, ph = side ? h : h / 2;
+// two linked 3D panels (lower and higher T), turned and zoomed together; velocities scaled so the panel edge is 1
+const panels = [['mb-plot1', '--c0'], ['mb-plot2', '--c1']].map(([id, c]) => {
+  const v = new View($(id), { ortho: true, az: -0.9 + Math.PI / 2, el: 0.35, radius: 1.05, margin: 1.12, hint: false });
+  const inside = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ size: 2.6, sizeAttenuation: false, transparent: true, opacity: 0.45, depthWrite: false }));
+  const outside = new Swarm(v, ND, { geometry: geo.sphereLo });
+  const sphere = new THREE.Group();
+  const axes = new THREE.Group();
+  v.scene.add(inside, sphere, axes);
+  const title = document.createElement('div');
+  title.className = 'v3d-caption top';
+  v.wrap.append(title);
+  for (const [a, t] of [[[1, 0, 0], 'uₓ'], [[0, 1, 0], 'u_y'], [[0, 0, 1], 'u_z']]) {
+    axes.add(tube([zUp(a.map(x => -0.92 * x)), zUp(a.map(x => 0.92 * x))], 0.003, mat('--plot-axis', 'basic')));
+    v.label(t.replace('u_y', 'u<sub>y</sub>').replace('u_z', 'u<sub>z</sub>'), { at: zUp(a.map(x => 0.98 * x)).toArray(), cls: 'tick' });
+  }
+  return { v, c, inside, outside, sphere, title };
+});
+linkViews(panels[0].v, panels[1].v);
+
+function drawCloud() {
   const ua = Math.sqrt(2 * EaC * 1000 / M);                  // m/s on the sphere
-  const sig2 = Math.sqrt(R * T2 / M);
-  const Rv = Math.max(3.4 * sig2, 1.12 * ua);                // m/s at the edge of a panel
-  const muted = rgb('--text-muted'), axis = rgb('--plot-axis');
-  [[T1, '--c0', 0], [T2, '--c1', 1]].forEach(([T, cName, k]) => {
-    const ox = side ? k * pw : 0, oy = side ? 0 : k * ph;
-    const vp = { cx: ox + pw / 2, cy: oy + ph / 2 + 10, S: Math.min(pw, ph - 34) / 2 / Rv, D: 0 };
-    const col = rgb(cName), sT = Math.sqrt(R * T / M), lim = (ua / sT) ** 2;
-    // axes through the origin
-    for (const [a, lab] of [[[1, 0, 0], 'x'], [[0, 1, 0], 'y'], [[0, 0, 1], 'z']]) {
-      const p = view.project(a.map(x => -x * Rv * 0.92), vp), q = view.project(a.map(x => x * Rv * 0.92), vp);
-      ctx.strokeStyle = css(axis, 0.6); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
-      text(ctx, lab, q[0], q[1] - 4, '--text-muted', { size: 11, halo: false });
-    }
-    // dots: inside the sphere faint, outside strong; drawn back to front
-    const pts = [];
+  const Rv = Math.max(3.4 * Math.sqrt(R * T2 / M), 1.12 * ua); // m/s at the edge of a panel
+  const r = ua / Rv;
+  panels.forEach((p, k) => {
+    const T = k ? T2 : T1, sT = Math.sqrt(R * T / M) / Rv, lim = (ua * ua) / (R * T / M), colour = col(p.c);
+    const pos = [];
     let out = 0;
+    p.outside.begin();
     for (let i = 0; i < ND; i++) {
-      const o = G2[i] >= lim; if (o) out++;
-      const p = view.project(G[i].map(x => x * sT), vp);
-      pts.push([p[0], p[1], p[2], o]);
+      const w = zUp(G[i].map(x => x * sT));
+      if (G2[i] >= lim) { out++; p.outside.put(w.x, w.y, w.z, 0.018, colour); } else pos.push(w.x, w.y, w.z);
     }
-    pts.sort((a, b) => a[2] - b[2]);
-    for (const [x, y, , o] of pts) {
-      if (o) continue;
-      ctx.fillStyle = css(col, 0.28); ctx.fillRect(x - 1, y - 1, 2, 2);
-    }
-    // sphere (orthographic: its outline is a circle) with its equator and a meridian for depth
-    const c = view.project([0, 0, 0], vp), r = ua * vp.S;
-    const ink = rgb('--text');
-    ctx.fillStyle = css(ink, 0.04); ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, 2 * Math.PI); ctx.fill();
-    for (const ring of [k2 => [Math.cos(k2), Math.sin(k2), 0], k2 => [Math.cos(k2), 0, Math.sin(k2)]]) {
-      ctx.beginPath();
-      for (let i = 0; i <= 72; i++) { const p = view.project(ring(i / 72 * 2 * Math.PI).map(x => x * ua), vp); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
-      ctx.strokeStyle = css(ink, 0.25); ctx.lineWidth = 1; ctx.stroke();
-    }
-    ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, 2 * Math.PI); ctx.strokeStyle = css(ink, 0.75); ctx.lineWidth = 1.8; ctx.stroke();
-    for (const [x, y, , o] of pts) {
-      if (!o) continue;
-      ctx.beginPath(); ctx.arc(x, y, 3, 0, 2 * Math.PI); ctx.fillStyle = css(col); ctx.fill();
-      ctx.strokeStyle = css(rgb('--bg')); ctx.lineWidth = 1; ctx.stroke();
-    }
-    text(ctx, `${T} K: ${out} of ${ND} outside`, ox + pw / 2, oy + 18, '--text', { bold: true, size: 13 });
-    ctx.fillStyle = css(col); ctx.fillRect(ox + pw / 2 - ctx.measureText(`${T} K: ${out} of ${ND} outside`).width / 2 - 16, oy + 9, 10, 10);
-    if (k === 0 && side) { ctx.strokeStyle = css(axis, 0.35); ctx.beginPath(); ctx.moveTo(pw, 8); ctx.lineTo(pw, h - 8); ctx.stroke(); }
-    if (k === 0 && !side) { ctx.strokeStyle = css(axis, 0.35); ctx.beginPath(); ctx.moveTo(8, ph); ctx.lineTo(w - 8, ph); ctx.stroke(); }
+    p.outside.end();
+    p.inside.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    p.inside.material.color.copy(colour);
+    // the sphere ½Mu² = Ea, see-through, with its equator and one meridian for depth
+    disposeTree(p.sphere); p.sphere.clear();
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(r, 48, 24), mat('--text', 'lambert', { transparent: true, opacity: 0.08, depthWrite: false }));
+    p.sphere.add(ball);
+    for (const ring of [t => [Math.cos(t), Math.sin(t), 0], t => [Math.cos(t), 0, Math.sin(t)]])
+      p.sphere.add(tube(Array.from({ length: 73 }, (_, i) => zUp(ring(i / 72 * 2 * Math.PI).map(x => x * r))), 0.0035, mat('--text', 'basic', { transparent: true, opacity: 0.5 })));
+    p.title.innerHTML = `<span style="color:var(${p.c})">■</span> ${T} K: <strong>${out}</strong> of ${ND} outside`;
+    p.v.invalidate();
   });
-  text(ctx, `sphere: ½Mu² = Eₐ, u = ${Math.round(ua)} m/s (N₂)`, w - 8, h - 8, '--text-muted', { align: 'right', size: 11 });
+  $('mb-foot').textContent = `Sphere: ½Mu² = Eₐ, so u = ${Math.round(ua)} m/s (N₂). Dots outside the sphere are drawn as balls.`;
 }
-const cloudView = new View3D($('mb-plot'), drawCloud, { az: -0.9, el: 0.35 });
+onTheme(drawCloud);
 
 function renderMB(changed) {
   T1 = +t1In.value; T2 = +t2In.value;
@@ -268,7 +270,7 @@ function renderMB(changed) {
   $('mb-note').innerHTML = `Heating by ${T2 - T1} K (${sig(100 * (T2 / T1 - 1), 2)} % in kelvin) makes the cloud only ` +
     `${sig(100 * (Math.sqrt(T2 / T1) - 1), 2)} % wider (the mean speed), but multiplies the number of molecules outside the sphere by ${sig(q2 / q1, 3)}. ` +
     `The larger E<sub>a</sub>, the stronger this effect.${none}${brown}`;
-  cloudView.redraw();
+  drawCloud();
 }
 t1In.addEventListener('input', () => renderMB('T1'));
 t2In.addEventListener('input', () => renderMB('T2'));

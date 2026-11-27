@@ -1,6 +1,7 @@
 // Module 2: Henry's law with a closed bottle (gas above water), and O2 solubility against temperature.
 
 import { Plot, cssColor } from '../assets/plot.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme } from '../assets/scene3d.js';
 import { sci, sig } from '../assets/format.js';
 
 const $ = id => document.getElementById(id);
@@ -10,14 +11,14 @@ const GASES = {   // Henry's-law constants in water at 25 °C, mol L⁻¹ atm⁻
 };
 const RT = 0.08206 * 298.15;     // L atm mol⁻¹
 const PER_ATM = 8;               // molecules drawn per atm of gas in the headspace
-const Pin = $('hl-P'), cv = $('hl-box'), ctx = cv.getContext('2d');
-let gas = 'co2', open = false, parts = [], frame = 0, visible = true;
+const Pin = $('hl-P'), cv = $('hl-box');
+let gas = 'co2', open = false, parts = [], frame = 0;
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const newP = state => ({
-  x: rand(0.08, 0.92), y: state === 'g' ? rand(0.08, 0.46) : rand(0.55, 0.93),
-  vx: rand(-1, 1), vy: rand(-1, 1), state,
+  x: rand(0.08, 0.92), y: state === 'g' ? rand(0.08, 0.46) : rand(0.55, 0.93), z: rand(0.1, 0.9),
+  vx: rand(-1, 1), vy: rand(-1, 1), vz: rand(-1, 1), state,
 });
 const pressure = () => (open ? GASES[gas].air : +Pin.value);
 const targets = () => {
@@ -43,14 +44,14 @@ function step() {
   }
   for (const p of parts) {
     if (p.state === 'g') {
-      p.x += 0.006 * p.vx; p.y += 0.006 * p.vy;
+      p.x += 0.006 * p.vx; p.y += 0.006 * p.vy; p.z += 0.006 * p.vz;
       if (p.y < 0.07) { if (open && Math.abs(p.x - 0.5) < 0.12) p.state = 'out'; else p.vy = Math.abs(p.vy); }
       if (p.y > 0.47) p.vy = -Math.abs(p.vy);
     } else if (p.state === 'l') {
-      p.x += 0.0015 * p.vx; p.y += 0.0015 * p.vy;
+      p.x += 0.0015 * p.vx; p.y += 0.0015 * p.vy; p.z += 0.0015 * p.vz;
       if (p.y < 0.54) p.vy = Math.abs(p.vy);
       if (p.y > 0.94) p.vy = -Math.abs(p.vy);
-      if (Math.random() < 0.02) { p.vx = rand(-1, 1); p.vy = rand(-1, 1); }
+      if (Math.random() < 0.02) { p.vx = rand(-1, 1); p.vy = rand(-1, 1); p.vz = rand(-1, 1); }
     } else if (p.state === 'b') {
       p.y -= 0.006; p.x += 0.001 * Math.sin(p.y * 40);
       if (p.y < 0.5) { p.state = 'g'; p.vy = -1; }
@@ -59,33 +60,43 @@ function step() {
     }
     if (p.x < 0.07) p.vx = Math.abs(p.vx);
     if (p.x > 0.93) p.vx = -Math.abs(p.vx);
+    if (p.z < 0.08) p.vz = Math.abs(p.vz);
+    if (p.z > 0.92) p.vz = -Math.abs(p.vz);
   }
   parts = parts.filter(p => p.y > -0.05);
 }
 
+// ---------- the bottle in 3D: glass box, water in the lower half, a lid with a slot that opens ----------
+const BW = 1.8, BH = 1.8, BD = 1.1;
+const view = new View(cv, { az: -0.45, el: 0.3, extent: [1.0, 1.0, 0.6] });
+glassBox(view, [BW, BH, BD]);
+const water = new THREE.Mesh(new THREE.BoxGeometry(BW * 0.995, BH * 0.47, BD * 0.995), mat('--accent', 'basic', { transparent: true, opacity: 0.22, depthWrite: false }));
+water.position.y = -BH / 2 + BH * 0.47 / 2;
+const surface = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(BW, BD).rotateX(-Math.PI / 2)), mat('--accent', 'line'));
+surface.position.y = -BH / 2 + BH * 0.47;
+const lidM = mat('--text-muted', 'lambert', { transparent: true, opacity: 0.6 });
+const lid = new THREE.Mesh(new THREE.BoxGeometry(BW, 0.03, BD), lidM);
+const lidL = new THREE.Mesh(new THREE.BoxGeometry(BW * 0.38, 0.03, BD), lidM), lidR = lidL.clone();
+lid.position.y = lidL.position.y = lidR.position.y = BH / 2;
+lidL.position.x = -BW * 0.31; lidR.position.x = BW * 0.31;
+view.scene.add(water, surface, lid, lidL, lidR);
+const dots = new Swarm(view, 200, { geometry: geo.sphereLo });
+const bubbles = new Swarm(view, 60, { geometry: geo.sphereLo, material: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthWrite: false }) });
+const gasLabel = view.label('', { at: [-BW / 2 + 0.05, BH / 2 - 0.15, BD / 2], cls: 'tick', anchor: 'l' });
+view.label('water', { at: [-BW / 2 + 0.05, -BH / 2 + 0.1, BD / 2], cls: 'tick', anchor: 'l' });
+onTheme(() => draw());
+
 function draw() {
-  const w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
-  const dpr = window.devicePixelRatio || 1;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-  const X = v => v * w, Y = v => v * h;
-  ctx.fillStyle = cssColor('--accent-soft'); ctx.fillRect(X(0.05), Y(0.5), X(0.9), Y(0.47));
-  ctx.strokeStyle = cssColor('--text'); ctx.lineWidth = 2.5; ctx.beginPath();
-  ctx.moveTo(X(0.05), Y(0.05)); ctx.lineTo(X(0.05), Y(0.97)); ctx.lineTo(X(0.95), Y(0.97)); ctx.lineTo(X(0.95), Y(0.05));
-  if (open) { ctx.lineTo(X(0.62), Y(0.05)); ctx.moveTo(X(0.38), Y(0.05)); ctx.lineTo(X(0.05), Y(0.05)); }
-  else ctx.lineTo(X(0.05), Y(0.05));
-  ctx.stroke();
-  ctx.strokeStyle = cssColor('--accent'); ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(X(0.05), Y(0.5)); ctx.lineTo(X(0.95), Y(0.5)); ctx.stroke();
-  const col = cssColor(gas === 'co2' ? '--c0' : '--c2');
+  const c = col(gas === 'co2' ? '--c0' : '--c2');
+  lid.visible = !open; lidL.visible = lidR.visible = open;
+  dots.begin(); bubbles.begin();
   for (const p of parts) {
-    ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), Math.max(3.5, w * 0.009), 0, Math.PI * 2);
-    if (p.state === 'b') { ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke(); }
-    else { ctx.fillStyle = col; ctx.fill(); }
+    const x = (p.x - 0.5) * BW, y = (0.5 - p.y) * BH, z = (p.z - 0.5) * BD;
+    if (p.state === 'b') bubbles.put(x, y, z, 0.05, c); else dots.put(x, y, z, 0.035, c);
   }
-  ctx.fillStyle = cssColor('--text-muted'); ctx.font = `12px ${getComputedStyle(document.body).fontFamily}`;
-  ctx.textAlign = 'left'; ctx.fillText(open ? 'open: gas escapes into the air' : 'gas', X(0.07), Y(0.12) - 12 > 10 ? Y(0.12) - 12 : 12);
-  ctx.fillText('water', X(0.07), Y(0.95) - 2);
+  dots.end(); bubbles.end();
+  gasLabel.set(open ? 'open: gas escapes into the air' : 'gas');
+  view.invalidate();
 }
 
 function readout() {
@@ -106,12 +117,9 @@ function readout() {
   $('hl-note').textContent = note;
 }
 
-function loop() {
-  if (!visible || reduced) return;
-  step(); draw();
-  requestAnimationFrame(loop);
-}
-function sync() { readout(); if (reduced || !visible) { fill(); draw(); } }
+// runs in the view's frame loop, so it pauses while the bottle is off screen
+const loop = () => { if (reduced) return false; step(); draw(); return true; };
+function sync() { readout(); if (reduced) fill(); draw(); }
 
 Pin.addEventListener('input', () => { open = false; sync(); });
 $('hl-open').addEventListener('click', () => { open = true; sync(); });
@@ -121,10 +129,8 @@ for (const b of $('hl-gas').querySelectorAll('button')) b.addEventListener('clic
   $('hl-gas').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
   fill(); sync();
 });
-new IntersectionObserver(es => { const was = visible; visible = es[0].isIntersecting; if (visible && !was) requestAnimationFrame(loop); }).observe(cv);
-new ResizeObserver(() => draw()).observe(cv);
 fill(); readout(); draw();
-requestAnimationFrame(loop);
+view.animate(loop);
 
 // ---- O2 from air dissolved in fresh water at 1 atm (mg/L), standard saturation table
 const O2 = [[0, 14.62], [5, 12.77], [10, 11.29], [15, 10.08], [20, 9.09], [25, 8.26], [30, 7.56], [35, 6.95], [40, 6.41]];

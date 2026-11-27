@@ -3,6 +3,7 @@
 import { sig, sci } from '../assets/format.js';
 import { Kof } from './eqdata.js';
 
+import { THREE, View, Swarm, geo, col, mat, onTheme } from '../assets/scene3d.js';
 const $ = id => document.getElementById(id);
 const R = 8.314, DH = 58.02e3;                     // J/mol, Brown Appendix C: 2(33.84) − 9.66
 const K25 = Kof({ 'N2O4(g)': -1, 'NO2(g)': 2 });   // 0.113
@@ -22,22 +23,40 @@ function solve(a, b, K) {   // (b + 2x)² = K (a − x)  →  4x² + (4b + K)x +
   return (-(4 * b + K) + Math.sqrt(K * K + 8 * b * K + 16 * K * a)) / 8;
 }
 
-// fixed pseudo-random spots in the flask so the picture does not jump around
-const SPOTS = Array.from({ length: 70 }, (_, i) => { const r = Math.sqrt(((i * 0.618034) % 1)) * 58, th = i * 2.39996; return [110 + r * Math.cos(th), 150 + r * Math.sin(th) * 0.9]; });
+// ---------- the flask in 3D: round-bottom flask, brown with NO₂; N₂O₄ as pale pairs, NO₂ as brown balls ----------
+const fView = new View($('fl-flask'), { az: 0.3, el: 0.25, extent: [0.75, 1.0, 0.7], target: [0, 0.3, 0] });
+const FR = 0.7;                                     // bulb radius; the neck goes up from the top of the bulb
+const profile = [];
+for (let k = 0; k <= 40; k++) { const a = -Math.PI / 2 + k / 40 * (Math.PI - 0.32); profile.push(new THREE.Vector2(Math.max(1e-3, FR * Math.cos(a)), FR * Math.sin(a))); }
+profile.push(new THREE.Vector2(0.15, FR * Math.sin(Math.PI / 2 - 0.32) + 0.05), new THREE.Vector2(0.15, 1.45));
+const glass = new THREE.Mesh(new THREE.LatheGeometry(profile, 64), mat('--text', 'lambert', { transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+const tint = new THREE.Mesh(new THREE.SphereGeometry(FR * 0.985, 48, 32), new THREE.MeshBasicMaterial({ color: 0x9c4a12, transparent: true, opacity: 0.3, depthWrite: false }));
+const rim = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.012, 8, 32), mat('--text-muted', 'basic'));
+rim.rotation.x = Math.PI / 2; rim.position.y = 1.45;
+fView.scene.add(tint, glass, rim);
+const pairs = new Swarm(fView, 60, { geometry: geo.sphereLo }), no2 = new Swarm(fView, 50, { geometry: geo.sphereLo });
+// fixed pseudo-random spots inside the bulb so the picture does not jump around
+const SPOTS = Array.from({ length: 70 }, (_, i) => {
+  const r = Math.cbrt(((i * 0.618034) % 1)) * (FR - 0.1), th = i * 2.39996, ph = Math.acos(1 - 2 * (((i * 0.7548777) % 1)));
+  return [r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph), r * Math.sin(ph) * Math.sin(th)];
+});
+const BROWN = new THREE.Color(0x6b2a05);
+onTheme(() => diagram());
 
 function diagram() {
   const K = Kat(+tIn.value), q = Q(st);
-  const W = 480, H = 240;
+  const W = 240, H = 240;
   let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
-  // flask
-  const op = Math.min(0.85, st.b / 1.6);
-  s += `<path d="M95,22 h30 v58 a64,64 0 1 1 -30,0 z" fill="#9c4a12" fill-opacity="${op.toFixed(3)}" stroke="var(--text-muted)" stroke-width="2"/>`;
+  tint.material.opacity = Math.min(0.85, st.b / 1.6) * 0.75;
   const nA = Math.min(25, Math.round(st.a * 12)), nB = Math.min(45, Math.round(st.b * 12));
-  SPOTS.slice(0, nA).forEach(([x, y]) => { s += `<circle cx="${x - 3}" cy="${y}" r="3.2" fill="var(--surface)" stroke="var(--text-muted)"/><circle cx="${x + 3}" cy="${y}" r="3.2" fill="var(--surface)" stroke="var(--text-muted)"/>`; });
-  SPOTS.slice(nA, nA + nB).forEach(([x, y]) => { s += `<circle cx="${x}" cy="${y}" r="3.4" fill="#6b2a05" stroke="var(--surface)" stroke-width="0.8"/>`; });
-  s += `<text x="110" y="234" font-size="12" text-anchor="middle" fill="var(--text-muted)">○○ N₂O₄   ● NO₂</text>`;
+  const pale = new THREE.Color(0xe6e3dc);   // N₂O₄ is colourless
+  pairs.begin(); no2.begin();
+  SPOTS.slice(0, nA).forEach(([x, y, z], k) => { const d = 0.05, a = k * 1.3; pairs.put(x - d * Math.cos(a), y, z - d * Math.sin(a), 0.05, pale); pairs.put(x + d * Math.cos(a), y, z + d * Math.sin(a), 0.05, pale); });
+  SPOTS.slice(nA, nA + nB).forEach(([x, y, z]) => no2.put(x, y, z, 0.055, BROWN));
+  pairs.end(); no2.end();
+  fView.invalidate();
   // log scale for Q and K
-  const x0 = 250, x1 = 466, lo = -3, hi = 2, X = v => x0 + (v - lo) / (hi - lo) * (x1 - x0), y = 120;
+  const x0 = 14, x1 = 226, lo = -3, hi = 2, X = v => x0 + (v - lo) / (hi - lo) * (x1 - x0), y = 120;
   s += `<text x="${x0}" y="40" font-size="12" fill="var(--text-muted)">Q and K (log scale)</text>`;
   s += `<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="var(--plot-axis)" stroke-width="2"/>`;
   for (let e = lo; e <= hi; e++) {

@@ -1,7 +1,8 @@
-// Module 3: hydrogen orbitals as a rotatable electron cloud, radial probability, and a quantum-number checker.
+// Module 3: hydrogen orbitals as a 3D electron cloud (turn and zoom; assets/scene3d.js), radial probability, and a quantum-number checker.
 // Exact hydrogen wavefunctions: psi = R_nl(r) * (real angular function). Lengths in Bohr radii a0 = 0.529 Å.
 
-import { Plot, cssColor } from '../assets/plot.js';
+import { Plot } from '../assets/plot.js';
+import { THREE, View, geo, col, mat, onTheme, zUp, tube } from '../assets/scene3d.js';
 import { sig } from '../assets/format.js';
 
 const $ = id => document.getElementById(id);
@@ -61,9 +62,23 @@ function radialTable(n, l) {
 /* ------------------------------------------------------------------ */
 {
   let n = 2, l = 1, o = 0;
-  let az = 0.55, el = 0.32;      // camera azimuth / elevation (radians)
   let pts = [], viewR = 10, tab = null;
-  const cv = $('orb-cloud'), ctx = cv.getContext('2d');
+  const cv = $('orb-cloud');
+  // the cloud in 3D: one point per sample, coloured by the sign of the wave function; scaled so the view edge is 1
+  const view = new View(cv, { ortho: true, az: 0.55 + Math.PI / 2, el: 0.32, radius: 1.05, margin: 1.08 });
+  const clouds = [1, -1].map(() => new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, transparent: true, opacity: 0.5, depthWrite: false })));
+  view.scene.add(...clouds);
+  for (const [d, name] of [[[1, 0, 0], 'x'], [[0, 1, 0], 'y'], [[0, 0, 1], 'z']]) {
+    view.scene.add(tube([zUp(d.map(k => -k * 0.92)), zUp(d.map(k => k * 0.92))], 0.003, mat('--plot-axis', 'basic')));
+    view.label(name, { at: zUp(d.map(k => k * 0.99)).toArray(), cls: 'tick' });
+  }
+  const nucleus = new THREE.Mesh(geo.sphere, mat('--c2', 'basic'));
+  nucleus.scale.setScalar(0.012);
+  view.scene.add(nucleus);
+  const scaleNote = document.createElement('div');
+  scaleNote.className = 'v3d-caption';
+  view.wrap.append(scaleNote);
+  onTheme(() => draw());
   const plot = new Plot($('orb-radial'));
   const fixedBox = $('orb-fixed'), signBox = $('orb-sign');
   let fixedR = null;
@@ -100,44 +115,16 @@ function radialTable(n, l) {
   if (fixedR === null) fixedR = radialTable(4, 0).rAt(0.99) * 1.05;
 
   function draw() {
-    const w = cv.clientWidth, H = cv.clientHeight; if (!w) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(H * dpr); }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, H);
     const R = fixedBox.checked ? fixedR : viewR;
-    const S = Math.min(w, H) / 2 / R, cx = w / 2, cy = H / 2;
-    const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(el), se = Math.sin(el);
-    const u = [-sa, ca, 0], v = [-se * ca, -se * sa, ce];
-    const P = p => [cx + S * (p[0] * u[0] + p[1] * u[1] + p[2] * u[2]), cy - S * (p[0] * v[0] + p[1] * v[1] + p[2] * v[2])];
-    // axes
-    const axis = cssColor('--plot-axis'), muted = cssColor('--text-muted');
-    ctx.strokeStyle = axis; ctx.lineWidth = 1; ctx.font = `12px ${getComputedStyle(document.body).fontFamily}`;
-    ctx.fillStyle = muted; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const [d, name] of [[[1, 0, 0], 'x'], [[0, 1, 0], 'y'], [[0, 0, 1], 'z']]) {
-      const a = P(d.map(k => -k * R * 0.92)), b = P(d.map(k => k * R * 0.92)), t = P(d.map(k => k * R * 0.99));
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-      ctx.fillText(name, t[0], t[1]);
-    }
-    const pos = cssColor('--c1'), neg = cssColor(signBox.checked ? '--c0' : '--c1');
-    const n3d = Math.min(pts.length, 5000);
-    const dot = Math.max(1, Math.min(2, w / 220));
-    ctx.globalAlpha = 0.55;
-    for (let i = 0; i < n3d; i++) {
-      const p = pts[i];
-      const [x, y] = P(p);
-      ctx.fillStyle = p[3] > 0 ? pos : neg;
-      ctx.fillRect(x - dot / 2, y - dot / 2, dot, dot);
-    }
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = cssColor('--c2'); ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, 7); ctx.fill();
-    // scale bar
-    const nice = [0.5, 1, 2, 5, 10, 20].find(v => v / A0 * S > w * 0.12) || 20;
-    const bar = nice / A0 * S;
-    ctx.strokeStyle = cssColor('--text'); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(10, H - 12); ctx.lineTo(10 + bar, H - 12); ctx.stroke();
-    ctx.fillStyle = cssColor('--text'); ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
-    ctx.fillText(`${nice} Å`, 10, H - 16);
-    ctx.fillStyle = muted; ctx.textAlign = 'right'; ctx.fillText('drag to turn', w - 8, H - 6);
+    [1, -1].forEach((sg, k) => {
+      const out = [];
+      for (const p of pts) if ((p[3] > 0) === (sg > 0)) { const v = zUp([p[0] / R, p[1] / R, p[2] / R]); out.push(v.x, v.y, v.z); }
+      clouds[k].geometry.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+      clouds[k].geometry.computeBoundingSphere();
+      clouds[k].material.color.copy(col(sg > 0 || !signBox.checked ? '--c1' : '--c0'));
+    });
+    scaleNote.textContent = `axes run from −${sig(R * A0 * 0.92, 2)} Å to +${sig(R * A0 * 0.92, 2)} Å`;
+    view.invalidate();
   }
 
   function radialPlot() {
@@ -198,21 +185,8 @@ function radialTable(n, l) {
     draw(); radialPlot();
   }
 
-  // drag to rotate
-  let drag = null;
-  cv.style.touchAction = 'pan-y';
-  cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, az, el, touch: e.pointerType === 'touch' }; cv.setPointerCapture?.(e.pointerId); });
-  cv.addEventListener('pointermove', e => {
-    if (!drag) return;
-    az = drag.az - (e.clientX - drag.x) * 0.01;
-    if (!drag.touch) el = Math.max(-1.5, Math.min(1.5, drag.el + (e.clientY - drag.y) * 0.01));
-    draw();
-  });
-  const end = () => { drag = null; };
-  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   fixedBox.addEventListener('change', () => update(false));
   signBox.addEventListener('change', () => draw());
-  new ResizeObserver(draw).observe(cv);
   update();
 }
 

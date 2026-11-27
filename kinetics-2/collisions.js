@@ -1,8 +1,9 @@
-// Module 1: collision model. Atoms A and molecules BC move in a 3D box (hard spheres, elastic collisions); drag to rotate.
+// Module 1: collision model. Atoms A and molecules BC move in a 3D box (hard spheres, elastic collisions); drag to rotate,
+// pinch to zoom (assets/scene3d.js).
 // An A–BC collision "reacts" if its energy along the line of centres is at least Ea and A hits the B end of BC.
 
 import { sig } from '../assets/format.js';
-import { View3D, rgb, css, ball } from './view3d.js';
+import { THREE, View, Swarm, glassBox, geo, col, mat, onTheme, zUp } from '../assets/scene3d.js';
 
 const $ = id => document.getElementById(id);
 const cv = $('col-box');
@@ -19,7 +20,7 @@ const TO_JMOL = R * 300 / KT300;     // sim energy → J/mol (so that kT_sim cor
 const COS_ORIENT = 0.5;              // A must hit within ±60° of the B end: a cap covering 1/4 of the sphere
 
 let P = [], flashes = [], T = +tIn.value;
-let running = !window.matchMedia('(prefers-reduced-motion: reduce)').matches, visible = true, last = 0;
+let running = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const stats = { t: 0, coll: 0, hot: 0, react: 0, hotWrong: 0 };
 
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
@@ -99,52 +100,42 @@ function step(dt) {
   stats.t += dt;
 }
 
-const EDGES = [];
-{
-  const c = [];
-  for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) c.push([x * BX / 2, y * BY / 2, z * BZ / 2]);
-  for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) {
-    const n = c[i].reduce((s, x, k) => s + (x !== c[j][k]), 0);
-    if (n === 1) EDGES.push([c[i], c[j]]);
-  }
-}
+// ---------- 3D scene (physics coordinates have z up; zUp() turns them into three.js coordinates) ----------
+const view = new View(cv, { az: -1.25 + Math.PI / 2, el: 0.38, extent: [0.85, 0.55, 0.55] });
+glassBox(view, [BX, BZ, BY]);
+const swA = new Swarm(view, NA, { geometry: geo.sphere });
+const swB = new Swarm(view, NBC * 2, { geometry: geo.sphere });
+const swFlash = new Swarm(view, 200, { geometry: new THREE.TorusGeometry(1, 0.12, 8, 32),
+  material: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85, depthWrite: false }) });
+let cA, cB, cC, cGood, cPink, cBg;
+const colours = () => { cA = col('--c0'); cB = col('--c1'); cC = col('--cB'); cGood = col('--good'); cPink = col('--c3'); cBg = col('--bg'); };
+colours();
+onTheme(() => { colours(); draw(); });
 
-function draw(view) {
-  const { ctx, w, h } = view.frame();
-  if (!w) return;
-  const vp = { cx: w / 2, cy: h / 2, S: Math.min(w / 2.05, h / 1.45), D: 4.5 };
-  const cA = rgb('--c0'), cB = rgb('--c1'), cC = rgb('--cB'), edge = rgb('--plot-axis');
-  const items = [];
-  // box edges: split each into pieces so that particles in front of or behind an edge are drawn in the right order
-  for (const [p, q] of EDGES) {
-    for (let s = 0; s < 4; s++) {
-      const a = p.map((x, k) => x + (q[k] - x) * s / 4), b = p.map((x, k) => x + (q[k] - x) * (s + 1) / 4);
-      const A = view.project(a, vp), B = view.project(b, vp);
-      items.push({ d: (A[2] + B[2]) / 2, fn: c => { c.beginPath(); c.moveTo(A[0], A[1]); c.lineTo(B[0], B[1]); c.strokeStyle = css(edge, 0.55); c.lineWidth = 1.2; c.stroke(); } });
-    }
-  }
+function draw() {
+  swA.begin(); swB.begin();
   for (const p of P) {
-    if (p.A) {
-      const [x, y, d, s] = view.project([p.x, p.y, p.z], vp);
-      items.push({ d, fn: c => ball(c, x, y, p.r * s, cA) });
-    } else {
-      const off = p.r * 0.42, rr = p.r * 0.6;
-      for (const [sgn, col] of [[1, cB], [-1, cC]]) {
-        const [x, y, d, s] = view.project([p.x + sgn * off * p.e[0], p.y + sgn * off * p.e[1], p.z + sgn * off * p.e[2]], vp);
-        items.push({ d, fn: c => ball(c, x, y, rr * s, col) });
-      }
+    if (p.A) { const v = zUp([p.x, p.y, p.z]); swA.put(v.x, v.y, v.z, p.r, cA); continue; }
+    const off = p.r * 0.42, rr = p.r * 0.6;
+    for (const [sgn, c] of [[1, cB], [-1, cC]]) {
+      const v = zUp([p.x + sgn * off * p.e[0], p.y + sgn * off * p.e[1], p.z + sgn * off * p.e[2]]);
+      swB.put(v.x, v.y, v.z, rr, c);
     }
   }
-  view.paint(items);
   flashes = flashes.filter(f => f.t < 0.6);
-  for (const f of flashes) {
-    const [x, y, , s] = view.project(f.p, vp);
-    ctx.beginPath(); ctx.arc(x, y, (0.03 + f.t * 0.12) * s, 0, 2 * Math.PI);
-    ctx.strokeStyle = css(rgb(f.c), 1 - f.t / 0.6); ctx.lineWidth = 3; ctx.stroke();
-  }
+  swA.end(); swB.end();
+  view.invalidate();
 }
-
-const view = new View3D(cv, draw, { az: -1.25, el: 0.38 });
+// flashes: rings that grow and fade, turned towards the camera (rebuilt every frame, so they follow a rotation)
+view.beforeRender = () => {
+  const q = view.camera.quaternion;
+  swFlash.begin();
+  for (const f of flashes) {
+    const v = zUp(f.p), c = (f.c === '--good' ? cGood : cPink).clone().lerp(cBg, f.t / 0.6)   // fade into the background;
+    swFlash.put(v.x, v.y, v.z, 0.03 + f.t * 0.12, c, q);
+  }
+  swFlash.end();
+};
 
 const pc = x => (x >= 10 ? x.toFixed(0) : sig(x, 2));
 const pct = (n, d) => (d ? `${pc(100 * n / d)} %` : '—');
@@ -170,13 +161,12 @@ function readout(force) {
   $('col-note').innerHTML = note;
 }
 
-function loop(t) {
-  const dt = Math.min(1 / 30, (t - last) / 1000 || 0); last = t;
-  if (visible) {
-    if (running) { const n = 4; for (let i = 0; i < n; i++) step(dt / n); for (const f of flashes) f.t += dt; }
-    draw(view); readout();
-  }
-  requestAnimationFrame(loop);
+// the simulation runs in the view's frame loop, so it pauses while the box is off screen
+function tick(dt) {
+  dt = Math.min(1 / 30, dt);
+  if (running) { const n = 4; for (let i = 0; i < n; i++) step(dt / n); for (const f of flashes) f.t += dt; }
+  draw(); readout();
+  return running || flashes.length > 0;
 }
 
 function setT() {
@@ -190,12 +180,12 @@ tIn.addEventListener('input', setT);
 eIn.addEventListener('input', () => { $('col-Ea-out').textContent = `${(+eIn.value).toFixed(1)} kJ/mol`; resetStats(); readout(true); });
 oIn.addEventListener('change', () => { resetStats(); readout(true); });
 $('col-reset').addEventListener('click', () => { resetStats(); readout(true); });
-$('col-pause').addEventListener('click', () => { running = !running; $('col-pause').textContent = running ? 'Pause' : 'Run'; });
-new IntersectionObserver(es => { visible = es[0].isIntersecting; }).observe(cv);
+$('col-pause').addEventListener('click', () => { running = !running; $('col-pause').textContent = running ? 'Pause' : 'Run'; if (running) view.animate(tick); });
 
 $('col-T-out').textContent = `${T} K (${T - 273} °C)`;
 $('col-Ea-out').textContent = `${(+eIn.value).toFixed(1)} kJ/mol`;
 $('col-pause').textContent = running ? 'Pause' : 'Run';
 init();
 readout(true);
-requestAnimationFrame(loop);
+draw();
+if (running) view.animate(tick);

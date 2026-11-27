@@ -1,7 +1,9 @@
 // Module 1: classify particle pictures; dimensional analysis with conversion factors; significant figures.
 
+import { THREE, View, glassBox, disposeTree } from '../assets/scene3d.js';
+import { shapeMolecule, randomTurn } from '../assets/mol3d.js';
+
 const $ = id => document.getElementById(id);
-const SVGNS = 'http://www.w3.org/2000/svg';
 const SUPD = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const supN = n => (n < 0 ? '⁻' : '') + String(Math.abs(n)).split('').map(c => SUPD[c]).join('');
 
@@ -24,16 +26,7 @@ const EXPLAIN = {
   mcc: 'Two different kinds of particle, and each contains more than one kind of atom: two compounds, mixed.',
 };
 const COLS = ['--atom-O', '--atom-N', '--atom-C', '--atom-Cl', '--atom-H'];
-const R = 8.5;
-
-// Shapes: list of [dx, dy, colourIndex]; colour indices refer to the two or three elements in play.
-const SHAPE = {
-  A: [[0, 0, 0]],
-  A2: [[-0.85 * R, 0, 0], [0.85 * R, 0, 0]],
-  AB: [[-0.85 * R, 0, 0], [0.85 * R, 0, 1]],
-  AB2: [[0, 0, 0], [-1.45 * R, 0.75 * R, 1], [1.45 * R, 0.75 * R, 1]],
-  AB3: [[0, 0, 0], [0, -1.6 * R, 1], [1.4 * R, 0.8 * R, 1], [-1.4 * R, 0.8 * R, 1]],
-};
+const R = 0.13;      // atom radius in the 2 × 2 × 2 box
 
 const rand = n => Math.floor(Math.random() * n);
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -49,29 +42,34 @@ function makePicture() {
   else if (kind === 'mee') groups = [[pick([mol('A', 0), mol('A2', 0)]), 6], [mol('A2', 1), 5]];
   else if (kind === 'mec') groups = [[pick([mol('A', 2), mol('A2', 2)]), 5], [pick([mol('AB', 0, 1), mol('AB2', 0, 1)]), 5]];
   else groups = [[mol('AB', 0, 1), 5], [mol('AB2', 2, 1), 5]];
-  // If an element is drawn in white-ish H colour as a single atom, fine; positions:
+  // random places in the box, far enough apart that molecules do not overlap
   const placed = [];
   const items = [];
   for (const [m, count] of groups) for (let i = 0; i < count; i++) items.push(m);
   for (const m of shuffle(items)) {
-    for (let tries = 0; tries < 400; tries++) {
-      const x = 22 + Math.random() * 156, y = 22 + Math.random() * 156;
-      if (placed.every(p => (p.x - x) ** 2 + (p.y - y) ** 2 > (3.9 * R) ** 2)) { placed.push({ x, y, m, a: Math.random() * Math.PI * 2 }); break; }
+    for (let tries = 0; tries < 600; tries++) {
+      const x = (Math.random() - 0.5) * 1.6, y = (Math.random() - 0.5) * 1.6, z = (Math.random() - 0.5) * 1.6;
+      if (placed.every(p => (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 > (4.2 * R) ** 2)) { placed.push({ x, y, z, m }); break; }
     }
   }
   return { kind, placed };
 }
 
+// the sample in a 3D box that can be turned and zoomed
+const picView = new View($('cls-pic'), { az: -0.5, el: 0.35, radius: 1.75, hint: true });
+glassBox(picView, [2, 2, 2]);
+const sample = new THREE.Group();
+picView.scene.add(sample);
+
 function drawPicture(p) {
-  let s = `<svg viewBox="0 0 200 200" xmlns="${SVGNS}">`;
-  for (const { x, y, m, a } of p.placed) {
-    const c = Math.cos(a), sn = Math.sin(a);
-    for (const [dx, dy, ci] of SHAPE[m.shape]) {
-      const big = m.shape !== 'A' && ci === 0 && SHAPE[m.shape].length > 2;
-      s += `<circle cx="${(x + dx * c - dy * sn).toFixed(1)}" cy="${(y + dx * sn + dy * c).toFixed(1)}" r="${big ? R * 1.15 : R}" fill="var(${COLS[m.map[ci]]})" stroke="var(--text)" stroke-width="0.8"/>`;
-    }
+  disposeTree(sample); sample.clear();
+  for (const { x, y, z, m } of p.placed) {
+    const g = shapeMolecule(m.shape, m.map.map(i => COLS[i]), R);
+    g.position.set(x, y, z);
+    randomTurn(g);
+    sample.add(g);
   }
-  return s + '</svg>';
+  picView.invalidate();
 }
 
 let pic, answered = false, right = 0, total = 0;
@@ -80,7 +78,7 @@ btns.innerHTML = KINDS.map(k => `<button type="button" class="btn" data-k="${k.k
 function newPicture() {
   pic = makePicture();
   answered = false;
-  $('cls-pic').innerHTML = drawPicture(pic);
+  drawPicture(pic);
   btns.querySelectorAll('button').forEach(b => b.classList.remove('right', 'wrong'));
   $('cls-note').textContent = 'Pick an answer.';
 }

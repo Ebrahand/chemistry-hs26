@@ -2,6 +2,7 @@
 // does it react, and what is the net ionic equation?
 
 import { gcd } from '../assets/formula.js';
+import { THREE, View, mat, onTheme, beaker, disposeTree } from '../assets/scene3d.js';
 
 const $ = id => document.getElementById(id);
 // [symbol, name, ion charge] from easiest to hardest to oxidize
@@ -24,6 +25,47 @@ $('act-metal').innerHTML = metals.map(([s, i]) => `<option value="${i}">${s[1]},
 $('act-ion').innerHTML = SERIES.map((s, i) => `<option value="${i}">${ionU(s[0], s[2])}  ${SALT[s[0]]}</option>`).join('');
 $('act-metal').value = String(SERIES.findIndex(s => s[0] === 'Cu'));
 $('act-ion').value = String(SERIES.findIndex(s => s[0] === 'Ag'));
+
+// ---------- the beaker in 3D: a strip of metal M in a solution of N ions ----------
+const bView = new View($('act-beaker'), { az: -0.5, el: 0.35, extent: [0.8, 0.85, 0.6], target: [0, 0.75, 0] });
+const bScene = new THREE.Group();
+bView.scene.add(bScene);
+const bLabel = bView.label('', { at: [0, 0, 0.75], cls: 'tick', anchor: 't', dy: 6 });
+const stripLabel = bView.label('', { at: [0, 1.55, 0.04], cls: 'title' });
+let last = null;
+function drawBeaker(M = last?.[0], N = last?.[1], reacts = last?.[2]) {
+  last = [M, N, reacts];
+  disposeTree(bScene); bScene.clear();
+  const liquid = ION_COLOUR[N] || '--c1';
+  bScene.add(beaker({ r: 0.7, h: 1.2, level: 0.95, liquid, opacity: ION_COLOUR[N] ? 0.32 : 0.1 }));
+  if (reacts && ION_COLOUR[M]) bScene.add(beaker({ r: 0.69, h: 0.01, level: 0.94, liquid: ION_COLOUR[M], opacity: 0.2 }).children[0]);
+  const metal = new THREE.MeshStandardMaterial({ color: METAL_COLOUR[M] || '#999999', roughness: 0.35, metalness: 0.8 });
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.45, 0.05), metal);
+  strip.position.y = 0.82;
+  bScene.add(strip);
+  if (reacts && N !== 'H') {
+    // crystals of the deposited metal on both faces of the strip, below the surface
+    const dep = new THREE.MeshStandardMaterial({ color: METAL_COLOUR[N] || '#888888', roughness: 0.5, metalness: 0.7 });
+    for (let k = 0; k < 40; k++) {
+      const c = new THREE.Mesh(new THREE.IcosahedronGeometry(0.02 + 0.015 * ((k * 7) % 3), 0), dep);
+      c.position.set((((k * 37) % 23) / 23 - 0.5) * 0.26, 0.15 + ((k * 13) % 29) / 29 * 0.75, (k % 2 ? 1 : -1) * 0.035);
+      bScene.add(c);
+    }
+  }
+  if (reacts && N === 'H') {
+    // bubbles of hydrogen rising from the strip
+    const bub = mat('--text', 'basic', { transparent: true, opacity: 0.35, depthWrite: false });
+    for (let k = 0; k < 18; k++) {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.02 + 0.012 * (k % 3), 12, 8), bub);
+      b.position.set(((k * 37) % 44) / 44 * 0.34 - 0.17, 0.12 + k * 0.045, (k % 2 ? 1 : -1) * (0.05 + (k % 5) * 0.015));
+      bScene.add(b);
+    }
+  }
+  stripLabel.set(M);
+  bLabel.set(SALT[N]);
+  bView.invalidate();
+}
+onTheme(() => drawBeaker());
 
 function render() {
   const im = +$('act-metal').value, ii = +$('act-ion').value;
@@ -49,19 +91,7 @@ function render() {
   }
   $('act-ladder').innerHTML = s + '</svg>';
 
-  // beaker
-  const BW = 260, BH = 170;
-  const sol = ION_COLOUR[N] || 'var(--c1)', solOp = ION_COLOUR[N] ? 0.45 : 0.12;
-  let b = `<svg viewBox="0 0 ${BW} ${BH}" xmlns="http://www.w3.org/2000/svg">`;
-  b += `<rect x="40" y="50" width="180" height="110" fill="${sol}" opacity="${solOp}"/>`;
-  if (reacts && ION_COLOUR[M]) b += `<rect x="40" y="50" width="180" height="110" fill="${ION_COLOUR[M]}" opacity=".3"/>`;
-  b += `<path d="M 40 30 L 40 160 L 220 160 L 220 30" fill="none" stroke="var(--text)" stroke-width="2"/>`;
-  b += `<rect x="118" y="10" width="24" height="135" rx="2" fill="${METAL_COLOUR[M] || '#999'}" stroke="var(--text-muted)"/>`;
-  b += `<text x="130" y="28" text-anchor="middle" font-size="12" font-weight="700" fill="#222">${M}</text>`;
-  if (reacts && N !== 'H') for (let k = 0; k < 16; k++) b += `<circle cx="${116 + (k % 2) * 28 + Math.sin(k * 2.1) * 2}" cy="${62 + k * 5}" r="${3 + (k % 3)}" fill="${METAL_COLOUR[N] || '#888'}" stroke="var(--text-muted)" stroke-width=".5"/>`;
-  if (reacts && N === 'H') for (let k = 0; k < 12; k++) b += `<circle cx="${110 + (k * 37) % 44}" cy="${140 - k * 8}" r="${2.5 + (k % 3)}" fill="none" stroke="var(--text)" stroke-width="1"/>`;
-  b += `<text x="130" y="${BH - 0}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${SALT[N]}</text>`;
-  $('act-beaker').innerHTML = b + '</svg>';
+  drawBeaker(M, N, reacts);
 
   // equation and note
   let note;
